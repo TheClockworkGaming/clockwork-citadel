@@ -24,6 +24,9 @@ import { CitadelEmblem } from "@/components/CitadelEmblem";
 import { PriceSyncPanel } from "@/components/PriceSyncPanel";
 import { QuotesPanel } from "@/components/QuotesPanel";
 import { BuylistPanel } from "@/components/BuylistPanel";
+import { InventoryPanel } from "@/components/InventoryPanel";
+import { ReceivingPanel } from "@/components/ReceivingPanel";
+import { TcgplayerPanel } from "@/components/TcgplayerPanel";
 import { defaultFinish } from "@/lib/printings";
 import { formatMoney, roundMoney } from "@/lib/money";
 import {
@@ -46,7 +49,7 @@ import type {
 } from "@/lib/types";
 import { CONDITIONS, GAMES } from "@/lib/types";
 
-type Tab = "counter" | "sealed" | "slabs" | "labels" | "ledger" | "prices" | "shopify" | "quotes" | "buylist";
+type Tab = "counter" | "sealed" | "slabs" | "labels" | "ledger" | "prices" | "shopify" | "quotes" | "buylist" | "inventory" | "receiving" | "tcgplayer";
 
 type CatalogResponse = {
   catalog: {
@@ -592,6 +595,9 @@ export function CitadelApp() {
               ["shopify", "Shopify"],
               ["quotes", "Quotes"],
               ["buylist", "Buylist"],
+              ["inventory", "Inventory"],
+              ["receiving", "Receiving"],
+              ["tcgplayer", "TCGplayer"],
             ] as Array<[Tab, string]>
           ).map(([id, label]) => (
             <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
@@ -861,6 +867,9 @@ export function CitadelApp() {
         ) : null}
 
         {tab === "buylist" ? <BuylistPanel /> : null}
+        {tab === "inventory" ? <InventoryPanel /> : null}
+        {tab === "receiving" ? <ReceivingPanel /> : null}
+        {tab === "tcgplayer" ? <TcgplayerPanel /> : null}
 
         {tab === "ledger" ? (
           <>

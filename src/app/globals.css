@@ -67,7 +67,7 @@ button { cursor: pointer; }
   top: 0;
   z-index: 30;
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 16px;
   align-items: center;
   min-height: 76px;
@@ -111,10 +111,11 @@ button { cursor: pointer; }
 
 .top-nav {
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 6px;
   flex-wrap: nowrap;
   overflow-x: auto;
+  min-width: 0;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -690,6 +691,15 @@ button { cursor: pointer; }
   border-radius: 14px;
   background: var(--midnight);
   color: #f7f6f1;
+}
+
+.inventory-table { display: none; overflow: auto; margin-top: 12px; }
+.inventory-table table { width: 100%; border-collapse: collapse; }
+.inventory-table th, .inventory-table td { text-align: left; padding: 8px; border-bottom: 1px solid var(--ivory-line); font-variant-numeric: tabular-nums; }
+.inventory-cards { display: grid; gap: 10px; margin-top: 12px; }
+@media (min-width: 900px) {
+  .inventory-table { display: block; }
+  .inventory-cards { display: none; }
 }
 
 .agreement {

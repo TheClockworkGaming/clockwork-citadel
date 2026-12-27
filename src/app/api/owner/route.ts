@@ -1,7 +1,7 @@
 import { writeAudit, listAudit } from "@/lib/audit";
 import { getBudgetSettings, saveBudgetSettings, setOwnerPin } from "@/lib/owner-guard";
 import { sql } from "@/lib/db";
-import { requireStaff } from "@/lib/staff-auth";
+import { rateLimit, requireStaff } from "@/lib/staff-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -49,6 +49,7 @@ export async function POST(request: Request) {
     period?: "week" | "month";
     amount?: number;
     pin?: string;
+    currentPin?: string;
     backupId?: string;
     confirm?: string;
   } | null;
@@ -62,7 +63,14 @@ export async function POST(request: Request) {
     return Response.json({ budget });
   }
   if (body?.action === "pin" && body.pin) {
-    await setOwnerPin(body.pin);
+    if (!rateLimit(`pin:${identity.sub}`, 8, 60_000)) {
+      return Response.json({ error: "Too many PIN changes. Wait a minute and try again." }, { status: 429 });
+    }
+    try {
+      await setOwnerPin(body.pin, body.currentPin, identity.sub);
+    } catch (error) {
+      return Response.json({ error: error instanceof Error ? error.message : "Could not save the owner PIN." }, { status: 403 });
+    }
     await writeAudit(identity.email, "pin_updated", "Owner PIN changed");
     return Response.json({ budget: await getBudgetSettings() });
   }

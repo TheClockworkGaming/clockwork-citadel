@@ -9,6 +9,7 @@ export function SettingsPanel() {
   const [section, setSection] = useState<Section>("general");
   const [budget, setBudget] = useState({ enabled: false, period: "week" as "week" | "month", amount: 500, pinSet: false });
   const [pin, setPin] = useState("");
+  const [currentPin, setCurrentPin] = useState("");
   const [audit, setAudit] = useState<Array<{ id: string; createdAt: string; action: string; detail: string }>>([]);
   const [query, setQuery] = useState("");
   const [backups, setBackups] = useState<Array<{ id: string; created_at: string }>>([]);
@@ -72,11 +73,16 @@ export function SettingsPanel() {
             await fetch("/api/owner", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "budget", ...budget }) });
             setNote("Budget saved.");
           }}>Save budget</button>
+          {budget.pinSet ? (
+            <input className="field" style={{ marginTop: 12 }} inputMode="numeric" maxLength={4} placeholder="Current owner PIN" value={currentPin} onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, "").slice(0, 4))} />
+          ) : null}
           <input className="field" style={{ marginTop: 12 }} inputMode="numeric" maxLength={4} placeholder="New 4-digit owner PIN" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))} />
           <button className="btn secondary" style={{ marginTop: 8 }} onClick={async () => {
-            await fetch("/api/owner", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "pin", pin }) });
+            const response = await fetch("/api/owner", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "pin", pin, currentPin }) });
+            const json = (await response.json()) as { error?: string };
             setPin("");
-            setNote("Owner PIN saved.");
+            setCurrentPin("");
+            setNote(response.ok ? "Owner PIN saved." : json.error ?? "Could not save the owner PIN.");
             await load();
           }}>Save PIN</button>
           <p className="muted">{budget.pinSet ? "An owner PIN is set." : "No owner PIN is set yet."}</p>

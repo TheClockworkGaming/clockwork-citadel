@@ -60,10 +60,22 @@ export function pinMatches(pin: string, stored: string): boolean {
   return prev.length === next.length && timingSafeEqual(prev, next);
 }
 
-export async function setOwnerPin(pin: string): Promise<void> {
+export async function setOwnerPin(pin: string, currentPin?: string, ownerSub?: string): Promise<void> {
   if (!/^\d{4}$/.test(pin)) throw new Error("PIN must be 4 digits");
-  const stored = await readSetting<Record<string, unknown>>("staff_budget", {});
-  await writeSetting("staff_budget", { ...stored, pinHash: hashPin(pin) });
+  const stored = await readSetting<{ pinHash?: string; ownerSub?: string } & Record<string, unknown>>("staff_budget", {});
+  if (stored.pinHash) {
+    if (!currentPin || !pinMatches(currentPin, stored.pinHash)) {
+      throw new Error("Current owner PIN is required to change the PIN.");
+    }
+    if (stored.ownerSub && ownerSub && stored.ownerSub !== ownerSub) {
+      throw new Error("Only the owner who set the PIN can change it.");
+    }
+  }
+  await writeSetting("staff_budget", {
+    ...stored,
+    pinHash: hashPin(pin),
+    ownerSub: stored.ownerSub || ownerSub || "",
+  });
 }
 
 export async function verifyOwnerPin(pin: string): Promise<boolean> {

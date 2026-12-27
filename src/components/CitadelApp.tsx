@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Barcode } from "@/components/Barcode";
 import { PrintingList } from "@/components/PrintingList";
 import { PrintingModal } from "@/components/PrintingModal";
@@ -22,6 +22,9 @@ import { cardImageSrc, finishLabel, groupPrintings, type PrintingGroup } from "@
 import { CardImage } from "@/components/CardImage";
 import { CitadelEmblem } from "@/components/CitadelEmblem";
 import { PriceSyncPanel } from "@/components/PriceSyncPanel";
+import { QuotesPanel } from "@/components/QuotesPanel";
+import { BuylistPanel } from "@/components/BuylistPanel";
+import { defaultFinish } from "@/lib/printings";
 import { formatMoney, roundMoney } from "@/lib/money";
 import {
   resetLinePrice,
@@ -43,7 +46,7 @@ import type {
 } from "@/lib/types";
 import { CONDITIONS, GAMES } from "@/lib/types";
 
-type Tab = "counter" | "sealed" | "slabs" | "labels" | "ledger" | "prices" | "shopify";
+type Tab = "counter" | "sealed" | "slabs" | "labels" | "ledger" | "prices" | "shopify" | "quotes" | "buylist";
 
 type CatalogResponse = {
   catalog: {
@@ -97,6 +100,17 @@ export function CitadelApp() {
   const [openPrinting, setOpenPrinting] = useState<PrintingGroup | null>(null);
   const [quoteOpen, setQuoteOpen] = useState(false);
   const [syncLabel, setSyncLabel] = useState("Sync: Checking");
+  const [quickLog, setQuickLog] = useState(false);
+  const [recent, setRecent] = useState<string[]>([]);
+  const [news, setNews] = useState<Array<{ title: string; url: string }>>([]);
+  const [newsNote, setNewsNote] = useState("");
+  const [searchFallback, setSearchFallback] = useState(false);
+  const [highlight, setHighlight] = useState(0);
+  const [customOpen, setCustomOpen] = useState(false);
+  const [staffNotes, setStaffNotes] = useState("");
+  const [savedQuoteId, setSavedQuoteId] = useState("");
+  const [customerView, setCustomerView] = useState(false);
+  const searchRef = useRef<HTMLInputElement | null>(null);
 
   async function load() {
     const response = await fetch("/api/catalog");
@@ -108,6 +122,15 @@ export function CitadelApp() {
 
   useEffect(() => {
     load().catch((err: unknown) => setError(err instanceof Error ? err.message : "Load failed"));
+    const stored = window.localStorage.getItem("citadel-recent-searches");
+    if (stored) setRecent(JSON.parse(stored) as string[]);
+    fetch("/api/market-news")
+      .then((response) => response.json())
+      .then((json: { items?: Array<{ title: string; url: string }>; note?: string }) => {
+        setNews(json.items ?? []);
+        setNewsNote(json.note ?? "");
+      })
+      .catch(() => setNewsNote("Market news is unavailable right now."));
     fetch("/api/shopify/reprice")
       .then((response) => response.json())
       .then((json: { latest?: { status?: string } | null }) => {
@@ -142,10 +165,19 @@ export function CitadelApp() {
     const handle = window.setTimeout(() => {
       fetch(`/api/search?q=${encodeURIComponent(q)}&game=${encodeURIComponent(game)}`)
         .then(async (response) => {
-          const json = (await response.json()) as { variants?: CardVariant[]; note?: string; error?: string };
+          const json = (await response.json()) as { variants?: CardVariant[]; note?: string; error?: string; fallback?: boolean };
           if (!response.ok) throw new Error(json.error ?? "Search failed");
           setSearchHits(json.variants ?? []);
           setSearchNote(json.note ?? "");
+          setSearchFallback(Boolean(json.fallback));
+          setHighlight(0);
+          if (q.length >= 2) {
+            setRecent((current) => {
+              const next = [q, ...current.filter((item) => item !== q)].slice(0, 8);
+              window.localStorage.setItem("citadel-recent-searches", JSON.stringify(next));
+              return next;
+            });
+          }
         })
         .catch((err: unknown) => {
           setSearchHits([]);
@@ -358,20 +390,92 @@ export function CitadelApp() {
     }
   }
 
+  async function saveCurrentQuote(status: "Draft" | "Sent" = "Draft") {
+    const response = await fetch("/api/quotes", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        id: savedQuoteId || undefined,
+        customerName: customer.name,
+        customerEmail: customer.email,
+        customerPhone: customer.phone,
+        staffNotes,
+        payoutMode: payout,
+        lines,
+      }),
+    });
+    const json = (await response.json()) as { quote?: { id: string }; error?: string };
+    if (!response.ok || !json.quote) throw new Error(json.error ?? "Could not save quote");
+    setSavedQuoteId(json.quote.id);
+    if (status === "Sent") {
+      await fetch(`/api/quotes/${json.quote.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ status: "Sent" }),
+      });
+    }
+    setNotice(`Saved ${json.quote.id}`);
+    return json.quote.id;
+  }
+
+  async function refreshQuotePrices() {
+    const next = [...lines];
+    for (let index = 0; index < next.length; index += 1) {
+      const line = next[index];
+      if (line.kind !== "single" || !line.name) continue;
+      const response = await fetch(`/api/search?q=${encodeURIComponent(line.name)}&game=${encodeURIComponent(line.prefix ?? "ALL")}`);
+      const json = (await response.json()) as { variants?: CardVariant[] };
+      const match = json.variants?.find((variant) => variant.id === line.variantId);
+      if (!match || !line.condition || !line.prefix) continue;
+      const cash = priceSingle({ prefix: line.prefix, market: match.market, condition: line.condition, payout: "cash", hotlist: line.hotlist, newSet: line.newSet, newSetPause });
+      const credit = priceSingle({ prefix: line.prefix, market: match.market, condition: line.condition, payout: "credit", hotlist: line.hotlist, newSet: line.newSet, newSetPause });
+      next[index] = {
+        ...line,
+        market: match.market,
+        scaleCashEach: cash.offer,
+        scaleCreditEach: credit.offer,
+        cashEach: line.priceEdited ? line.cashEach : cash.offer,
+        creditEach: line.priceEdited ? line.creditEach : credit.offer,
+      };
+    }
+    setLines(next);
+    setNotice("Quote prices refreshed from JustTCG.");
+  }
+
+  function setAllConditions(nextCondition: Condition) {
+    setLines(
+      lines.map((line) => {
+        if (line.kind !== "single" || !line.prefix) return line;
+        const cash = priceSingle({ prefix: line.prefix, market: line.market, condition: nextCondition, payout: "cash", hotlist: line.hotlist, newSet: line.newSet, newSetPause });
+        const credit = priceSingle({ prefix: line.prefix, market: line.market, condition: nextCondition, payout: "credit", hotlist: line.hotlist, newSet: line.newSet, newSetPause });
+        return { ...line, condition: nextCondition, cashEach: cash.offer, creditEach: credit.offer, scaleCashEach: cash.offer, scaleCreditEach: credit.offer, priceEdited: false };
+      }),
+    );
+  }
+
   async function completeBuy() {
-    if (!lines.length) return;
+    const chosen = lines.filter((line) => line.accepted !== false);
+    if (!chosen.length) return;
     setBusy(true);
     setNotice("");
     try {
       const response = await fetch("/api/buys", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ payoutMode: payout, customer, lines }),
+        body: JSON.stringify({ payoutMode: payout, customer, lines: chosen }),
       });
       const json = (await response.json()) as { buy?: BuyRecord; error?: string };
       if (!response.ok || !json.buy) throw new Error(json.error ?? "Could not complete the buy.");
       setLines([]);
       setCustomer(emptyCustomer);
+      if (savedQuoteId) {
+        await fetch(`/api/quotes/${savedQuoteId}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ status: "Accepted" }),
+        });
+        setSavedQuoteId("");
+      }
       await load();
       const shopifyNote =
         json.buy.shopify?.status === "synced"
@@ -458,6 +562,14 @@ export function CitadelApp() {
       shopifyConnected={shopifyConnected}
       onQty={changeLineQty}
       onComplete={completeBuy}
+      staffNotes={staffNotes}
+      setStaffNotes={setStaffNotes}
+      savedQuoteId={savedQuoteId}
+      customerView={customerView}
+      setCustomerView={setCustomerView}
+      onSave={() => saveCurrentQuote("Draft").catch((err: unknown) => setNotice(err instanceof Error ? err.message : "Save failed"))}
+      onRefresh={() => refreshQuotePrices().catch((err: unknown) => setNotice(err instanceof Error ? err.message : "Refresh failed"))}
+      onSetCondition={setAllConditions}
     />
   );
 
@@ -478,6 +590,8 @@ export function CitadelApp() {
               ["ledger", "Ledger"],
               ["prices", "Prices"],
               ["shopify", "Shopify"],
+              ["quotes", "Quotes"],
+              ["buylist", "Buylist"],
             ] as Array<[Tab, string]>
           ).map(([id, label]) => (
             <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
@@ -504,11 +618,63 @@ export function CitadelApp() {
           <div className="counter-workspace">
             <section className="gallery-pane">
               <input
+                ref={searchRef}
                 className="search-field"
                 placeholder="Search cards, sets, or numbers"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(event) => {
+                  const groups = groupPrintings(filtered);
+                  if (event.key === "ArrowDown") {
+                    event.preventDefault();
+                    setHighlight((value) => Math.min(groups.length - 1, value + 1));
+                  } else if (event.key === "ArrowUp") {
+                    event.preventDefault();
+                    setHighlight((value) => Math.max(0, value - 1));
+                  } else if (event.key === "Enter" && groups[highlight]) {
+                    event.preventDefault();
+                    if (quickLog) addSingle(defaultFinish(groups[highlight]), "NM", 1);
+                    else setOpenPrinting(groups[highlight]);
+                    if (quickLog) {
+                      setQuery("");
+                      searchRef.current?.focus();
+                    }
+                  }
+                }}
               />
+              <div className="chip-row" style={{ marginTop: 10 }}>
+                <button className={`chip ${quickLog ? "active" : ""}`} onClick={() => setQuickLog((value) => !value)}>
+                  Quick Log
+                </button>
+                <button className="chip" onClick={() => setCustomOpen(true)}>+ Custom Card</button>
+              </div>
+              {query.trim().length < 2 ? (
+                <div style={{ marginTop: 12 }}>
+                  <div className="chip-row">
+                    <strong>Recent Searches</strong>
+                    {recent.length ? (
+                      <button className="chip" onClick={() => { setRecent([]); window.localStorage.removeItem("citadel-recent-searches"); }}>
+                        Clear
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="chip-row" style={{ marginTop: 8 }}>
+                    {recent.map((item) => (
+                      <button key={item} className="chip" onClick={() => setQuery(item)}>{item}</button>
+                    ))}
+                  </div>
+                  <div style={{ marginTop: 12 }}>
+                    <strong>TCG Market News</strong>
+                    {newsNote ? <p className="muted">{newsNote}</p> : null}
+                    {news.map((item) => (
+                      <p key={item.url} style={{ margin: "6px 0" }}>
+                        <a href={item.url} target="_blank" rel="noreferrer">{item.title}</a>
+                      </p>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+              {searchFallback ? <p className="warn-text">Showing matches from other games. Each card keeps its game badge.</p> : null}
               <div className="game-pills">
                 {GAME_FILTERS.map(([id, label]) => (
                   <button key={id} className={game === id ? "active" : ""} onClick={() => setGame(id)}>
@@ -532,7 +698,21 @@ export function CitadelApp() {
                 <input type="checkbox" checked={newSetPause} onChange={togglePause} />
                 New Set Days 1–14: Pause instead of −10 pts
               </label>
-              {searching ? null : <PrintingList groups={groupPrintings(filtered)} onOpen={setOpenPrinting} />}
+              {searching ? null : (
+                <PrintingList
+                  groups={groupPrintings(filtered)}
+                  highlight={highlight}
+                  onOpen={(group) => {
+                    if (quickLog) {
+                      addSingle(defaultFinish(group), "NM", 1);
+                      setQuery("");
+                      searchRef.current?.focus();
+                    } else {
+                      setOpenPrinting(group);
+                    }
+                  }}
+                />
+              )}
               <div className="secondary-links">
                 <button type="button" onClick={() => setTab("sealed")}>Sealed intake</button>
                 <button type="button" onClick={() => setTab("slabs")}>Pokémon slabs</button>
@@ -666,6 +846,21 @@ export function CitadelApp() {
         ) : null}
 
         {tab === "prices" ? <PriceSyncPanel /> : null}
+
+        {tab === "quotes" ? (
+          <QuotesPanel
+            onOpen={(quote) => {
+              setLines(quote.lines);
+              setCustomer({ name: quote.customerName, email: quote.customerEmail, phone: quote.customerPhone, under18: false });
+              setStaffNotes(quote.staffNotes);
+              setPayout(quote.payoutMode);
+              setSavedQuoteId(quote.id);
+              setTab("counter");
+            }}
+          />
+        ) : null}
+
+        {tab === "buylist" ? <BuylistPanel /> : null}
 
         {tab === "ledger" ? (
           <>
@@ -816,6 +1011,16 @@ export function CitadelApp() {
         </div>
       ) : null}
 
+      {customOpen ? (
+        <CustomCardModal
+          onClose={() => setCustomOpen(false)}
+          onAdd={(line) => {
+            setLines((current) => [...current, line]);
+            setCustomOpen(false);
+          }}
+        />
+      ) : null}
+
       {openPrinting ? (
         <PrintingModal
           group={openPrinting}
@@ -848,6 +1053,14 @@ function QuotePanel(props: {
   shopifyConnected: boolean;
   onQty: (lineId: string, qty: number) => void;
   onComplete: () => void;
+  staffNotes: string;
+  setStaffNotes: (value: string) => void;
+  savedQuoteId: string;
+  customerView: boolean;
+  setCustomerView: (value: boolean) => void;
+  onSave: () => void;
+  onRefresh: () => void;
+  onSetCondition: (condition: Condition) => void;
 }) {
   const copies = props.lines.reduce((sum, line) => sum + line.qty, 0);
   const capped = props.lines.filter((line) => line.capUsed >= line.cap);
@@ -871,11 +1084,27 @@ function QuotePanel(props: {
   return (
     <section id="quote-panel">
       <div className="quote-head">
-        <h2>Live quote</h2>
+        <h2>{props.customerView ? "Customer view" : "Live quote"}</h2>
         <span className="muted">
+          {props.savedQuoteId ? `${props.savedQuoteId} · ` : ""}
           {props.lines.length} card{props.lines.length === 1 ? "" : "s"} · {copies} {copies === 1 ? "copy" : "copies"}
         </span>
       </div>
+      {props.customerView ? null : (
+        <div className="chip-row" style={{ marginBottom: 10 }}>
+          {CONDITIONS.map((condition) => (
+            <button key={condition} className="chip" onClick={() => props.onSetCondition(condition)}>{condition}</button>
+          ))}
+          <button className="chip" onClick={() => props.setPayout("cash")}>All Cash</button>
+          <button className="chip" onClick={() => props.setPayout("credit")}>All Credit</button>
+          <button className="chip" onClick={props.onRefresh}>Refresh Prices</button>
+          <button className="chip" onClick={props.onSave}>Save quote</button>
+          <button className="chip" onClick={() => props.setCustomerView(true)}>Customer View</button>
+        </div>
+      )}
+      {props.customerView ? (
+        <button className="chip" onClick={() => props.setCustomerView(false)}>Back to staff quote</button>
+      ) : null}
       {props.lines.length === 0 ? <p className="muted">Search a card and add it to start a quote.</p> : null}
       {props.lines.map((line) => (
         <div className="quote-line" key={line.id}>
@@ -909,7 +1138,20 @@ function QuotePanel(props: {
               {line.paused ? <span className="pill">Paused</span> : null}
             </div>
             {line.ownerApproval ? <div className="bad-text">Owner approval required</div> : null}
+            {props.customerView ? (
+              <div className="muted">qty {line.qty}</div>
+            ) : (
             <div className="quote-line-controls">
+              <label className="quote-check">
+                <input
+                  type="checkbox"
+                  checked={line.accepted !== false}
+                  onChange={(event) =>
+                    props.setLines(props.lines.map((item) => (item.id === line.id ? { ...item, accepted: event.target.checked } : item)))
+                  }
+                />
+                Accept
+              </label>
               <input
                 className="price-input"
                 type="number"
@@ -925,6 +1167,12 @@ function QuotePanel(props: {
                   )
                 }
               />
+              {line.priceEdited ? (
+                <span className="was-now">
+                  <s>{formatMoney(props.payout === "cash" ? (line.scaleCashEach ?? line.cashEach) : (line.scaleCreditEach ?? line.creditEach))}</s>
+                  <strong>{formatMoney(props.payout === "cash" ? line.cashEach : line.creditEach)}</strong>
+                </span>
+              ) : null}
               <div className="stepper">
                 <button type="button" aria-label={`Decrease quantity for ${line.title}`} onClick={() => props.onQty(line.id, line.qty - 1)}>
                   −
@@ -938,6 +1186,7 @@ function QuotePanel(props: {
                 ×
               </button>
             </div>
+            )}
             {line.priceEdited ? (
               <div className="muted" style={{ marginTop: 4 }}>
                 Edited · scale {formatMoney(props.payout === "cash" ? (line.scaleCashEach ?? line.cashEach) : (line.scaleCreditEach ?? line.creditEach))}
@@ -949,7 +1198,7 @@ function QuotePanel(props: {
           </div>
         </div>
       ))}
-      {capped.length ? (
+      {!props.customerView && capped.length ? (
         <div className="cap-banner" role="status">
           <span aria-hidden="true">⚠</span>
           <span>
@@ -967,6 +1216,7 @@ function QuotePanel(props: {
           <span className="money">{formatMoney(props.creditTotal)}</span>
         </button>
       </div>
+      {props.customerView ? null : (
       <div className="round-row">
         <span>Rounding</span>
         <div className="chip-row">
@@ -976,27 +1226,149 @@ function QuotePanel(props: {
           <button className="chip" onClick={() => props.setLines(roundQuoteTotal(props.lines, props.payout, "up"))}>Round up</button>
         </div>
       </div>
-      {props.ownerApproval ? <p className="bad-text">Owner Approval Required — a card or this quote is over $250.</p> : null}
+      )}
+      {props.ownerApproval && !props.customerView ? <p className="bad-text">Owner Approval Required — a card or this quote is over $250.</p> : null}
       {props.payout === "credit" ? <p className="muted">Store credit does not require a cash receipt or parent signature.</p> : null}
       {props.agreementRequired ? (
         <p className="warn-text">Cash payout over $200: a printable Purchase Agreement will generate after intake.</p>
       ) : null}
+      {props.customerView ? (
+        <p className="muted">Clockwork Gaming · {props.customer.name || "Customer"} · estimates only.</p>
+      ) : (
       <div style={{ display: "grid", gap: 8, marginTop: 12 }}>
         <input className="field" placeholder="Customer name" value={props.customer.name} onChange={(e) => props.setCustomer({ ...props.customer, name: e.target.value })} />
         <input className="field" placeholder="Phone" value={props.customer.phone} onChange={(e) => props.setCustomer({ ...props.customer, phone: e.target.value })} />
         <input className="field" placeholder="Email" value={props.customer.email} onChange={(e) => props.setCustomer({ ...props.customer, email: e.target.value })} />
+        <input className="field" placeholder="Internal staff notes" value={props.staffNotes} onChange={(e) => props.setStaffNotes(e.target.value)} />
         <label className="muted" style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <input type="checkbox" checked={props.customer.under18} onChange={(e) => props.setCustomer({ ...props.customer, under18: e.target.checked })} />
           Customer is under 18
         </label>
       </div>
-      <button className="btn complete-btn" disabled={!props.lines.length || props.busy} onClick={props.onComplete}>
-        {props.busy ? "Completing intake…" : "Complete intake →"}
+      )}
+      {props.customerView ? null : (
+      <button className="btn complete-btn" disabled={!props.lines.some((line) => line.accepted !== false) || props.busy} onClick={props.onComplete}>
+        {props.busy ? "Completing intake…" : props.lines.some((line) => line.accepted === false) ? "Accept Selected →" : "Complete intake →"}
       </button>
+      )}
+      {props.customerView ? null : (
+        <button
+          className="btn secondary"
+          style={{ width: "100%", marginTop: 8 }}
+          onClick={() => {
+            const summary = props.lines
+              .map((line) => `${line.name ?? line.title} ${line.condition ?? ""} x${line.qty}`)
+              .join("%0D%0A");
+            window.location.href = `mailto:${props.customer.email}?subject=${encodeURIComponent(`Clockwork quote ${props.savedQuoteId || ""}`)}&body=${summary}%0D%0ACash ${props.cashTotal}%0D%0AStore credit ${props.creditTotal}`;
+          }}
+        >
+          Email Quote
+        </button>
+      )}
+      {props.customerView ? null : (
       <div className="quote-footer">
         <span>Barcode labels available</span>
         <span>{props.shopifyConnected ? "Shopify: Connected" : "Shopify: Not connected"}</span>
       </div>
+      )}
     </section>
+  );
+}
+
+function CustomCardModal({
+  onClose,
+  onAdd,
+}: {
+  onClose: () => void;
+  onAdd: (line: QuoteLine) => void;
+}) {
+  const [name, setName] = useState("");
+  const [prefix, setPrefix] = useState<GamePrefix>("MTG");
+  const [setLabel, setSetLabel] = useState("");
+  const [finish, setFinish] = useState("Normal");
+  const [condition, setCondition] = useState<Condition>("NM");
+  const [qty, setQty] = useState(1);
+  const [market, setMarket] = useState(0);
+  const [cashEach, setCashEach] = useState(0);
+  const [creditEach, setCreditEach] = useState(0);
+  const [error, setError] = useState("");
+
+  async function submit() {
+    setError("");
+    const response = await fetch("/api/custom-card", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name, prefix, setName: setLabel, finish, condition, qty, market, cashEach, creditEach }),
+    });
+    const json = (await response.json()) as {
+      variant?: CardVariant;
+      cashEach?: number;
+      creditEach?: number;
+      cap?: number;
+      error?: string;
+    };
+    if (!response.ok || !json.variant) {
+      setError(json.error ?? "Could not add custom card");
+      return;
+    }
+    onAdd({
+      id: `${json.variant.id}-${condition}`,
+      kind: "single",
+      variantId: json.variant.id,
+      title: `${json.variant.name} · ${json.variant.setName}`,
+      prefix,
+      finish,
+      condition,
+      qty,
+      market,
+      hotlist: false,
+      newSet: false,
+      cashEach: json.cashEach ?? cashEach,
+      creditEach: json.creditEach ?? creditEach,
+      scaleCashEach: json.cashEach ?? cashEach,
+      scaleCreditEach: json.creditEach ?? creditEach,
+      priceEdited: true,
+      bulk: false,
+      paused: false,
+      ownerApproval: market > 250,
+      cap: json.cap ?? 4,
+      capUsed: qty,
+      name,
+      setName: json.variant.setName,
+      setCode: "CUSTOM",
+      number: "",
+      custom: true,
+      accepted: true,
+    });
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={(event) => event.stopPropagation()}>
+        <button className="modal-close" onClick={onClose} aria-label="Close custom card">×</button>
+        <h2>Custom card</h2>
+        <div style={{ display: "grid", gap: 8 }}>
+          <input className="field" placeholder="Card name" value={name} onChange={(e) => setName(e.target.value)} />
+          <select className="field" value={prefix} onChange={(e) => setPrefix(e.target.value as GamePrefix)}>
+            {GAME_FILTERS.filter(([id]) => id !== "ALL").map(([id, label]) => (
+              <option key={id} value={id}>{label}</option>
+            ))}
+          </select>
+          <input className="field" placeholder="Set / notes" value={setLabel} onChange={(e) => setSetLabel(e.target.value)} />
+          <input className="field" placeholder="Variant / finish" value={finish} onChange={(e) => setFinish(e.target.value)} />
+          <div className="chip-row">
+            {CONDITIONS.map((value) => (
+              <button key={value} className={`chip ${condition === value ? "active" : ""}`} onClick={() => setCondition(value)}>{value}</button>
+            ))}
+          </div>
+          <input className="field" type="number" min={1} value={qty} onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))} />
+          <input className="field" type="number" min={0} step="0.01" placeholder="Market price" value={market} onChange={(e) => setMarket(Number(e.target.value))} />
+          <input className="field" type="number" min={0} step="0.01" placeholder="Cash offer" value={cashEach} onChange={(e) => setCashEach(Number(e.target.value))} />
+          <input className="field" type="number" min={0} step="0.01" placeholder="Credit offer" value={creditEach} onChange={(e) => setCreditEach(Number(e.target.value))} />
+          {error ? <p className="bad-text">{error}</p> : null}
+          <button className="btn" onClick={submit}>Add to quote</button>
+        </div>
+      </div>
+    </div>
   );
 }

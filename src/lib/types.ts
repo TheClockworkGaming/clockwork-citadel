@@ -134,6 +134,8 @@ export type QuoteLine = {
   imageUrl?: string;
   imageTcgId?: string;
   scryfallId?: string;
+  accepted?: boolean;
+  custom?: boolean;
 };
 
 export type CustomerInfo = {

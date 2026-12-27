@@ -115,6 +115,7 @@ button { cursor: pointer; }
   gap: 6px;
   flex-wrap: nowrap;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .top-nav button {
@@ -262,6 +263,11 @@ button { cursor: pointer; }
   border-radius: 10px;
 }
 
+.gallery-card.active { outline: 2px solid var(--gold); }
+.quote-check { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: #f7f6f1; }
+.quote-check input { width: 44px; height: 44px; }
+.was-now { display: inline-flex; gap: 6px; align-items: center; font-variant-numeric: tabular-nums; }
+.was-now strong { color: #c39a50; }
 .gallery-card strong {
   font-size: 0.95rem;
   line-height: 1.2;
@@ -663,10 +669,11 @@ button { cursor: pointer; }
   padding: 12px 0 24px;
 }
 
-.drawer-close {
+.btn.secondary.drawer-close {
   margin: 0 12px 8px;
   color: #f7f6f1;
   border-color: #c39a50;
+  background: #10202a;
 }
 
 .estimate-fixed {
@@ -722,7 +729,7 @@ button { cursor: pointer; }
     padding: 8px 12px;
   }
   .top-nav { grid-column: 1 / -1; justify-content: flex-start; }
-  .top-nav button { padding: 0 10px; }
+  .top-nav button { padding: 0 8px; font-size: 0.82rem; }
   .top-status { justify-content: flex-end; font-size: 0.75rem; }
   .citadel-emblem { width: 36px; height: 36px; }
   .quote-pane.desktop-only { display: none; }

@@ -30,6 +30,7 @@ export type SearchSnapshot = {
   query: string;
   variants: CardVariant[];
   note: string;
+  fallback?: boolean;
 };
 
 type CacheState = {
@@ -413,14 +414,31 @@ export async function searchCatalog(query: string, game: GamePrefix | "ALL" = "A
     }
     let variants = filterEnglishVariants(mapJustTcgCards(json.data ?? [], game === "ALL" ? undefined : game));
     if (game !== "ALL") variants = variants.filter((variant) => variant.prefix === game);
+    let fallback = false;
+    if (game !== "ALL" && variants.length === 0) {
+      const fallbackParams = new URLSearchParams({ q, limit: "20" });
+      if (ENGLISH_ONLY) fallbackParams.set("language", "English");
+      let fallbackJson: { data?: JustTcgCard[] };
+      try {
+        fallbackJson = (await justTcgGet(`/cards?${fallbackParams.toString()}`)) as { data?: JustTcgCard[] };
+      } catch {
+        fallbackParams.delete("language");
+        fallbackJson = (await justTcgGet(`/cards?${fallbackParams.toString()}`)) as { data?: JustTcgCard[] };
+      }
+      variants = filterEnglishVariants(mapJustTcgCards(fallbackJson.data ?? [])).filter((variant) => variant.prefix !== game);
+      fallback = variants.length > 0;
+    }
     await remember(variants);
     return {
       mode: "justtcg",
       query: q,
       variants,
-      note: variants.length
-        ? `JustTCG results for “${q}”.`
-        : `JustTCG returned no cards for “${q}”.`,
+      fallback,
+      note: fallback
+        ? `No matches in the selected game. Showing other supported games for “${q}”.`
+        : variants.length
+          ? `JustTCG results for “${q}”.`
+          : `JustTCG returned no cards for “${q}”.`,
     };
   } catch {
     return {

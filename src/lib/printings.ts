@@ -56,6 +56,11 @@ export function finishLabel(prefix: GamePrefix, finish: string): string {
   return finish;
 }
 
+export function defaultFinish(group: PrintingGroup): CardVariant {
+  const preferred = group.finishes.find((finish) => /^(normal|non-foil|nonfoil)$/i.test(finish.finish));
+  return preferred ?? group.finishes[0]!;
+}
+
 export function cardImageSrc(
   group: Pick<PrintingGroup, "prefix" | "name" | "setName" | "setCode" | "number" | "imageUrl" | "imageTcgId" | "scryfallId">,
   large = false,

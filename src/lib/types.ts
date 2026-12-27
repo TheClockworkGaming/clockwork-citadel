@@ -124,6 +124,13 @@ export type QuoteLine = {
   cap: number;
   capUsed: number;
   notes?: string;
+  name?: string;
+  setName?: string;
+  setCode?: string;
+  number?: string;
+  imageUrl?: string;
+  imageTcgId?: string;
+  scryfallId?: string;
 };
 
 export type CustomerInfo = {

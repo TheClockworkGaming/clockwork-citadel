@@ -165,7 +165,6 @@ button {
     font-size: 0.85rem;
   }
   .grid-2 { grid-template-columns: 1.15fr 0.85fr; }
-  .quote-dock { display: none; }
 }
 
 .field, .select {
@@ -297,6 +296,10 @@ button {
   font-weight: 800;
 }
 
+@media (min-width: 900px) {
+  .quote-dock { display: none; }
+}
+
 .estimate-dock {
   position: relative;
 }
@@ -354,6 +357,17 @@ button {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.printing-copy .badge {
+  width: fit-content;
+  align-self: flex-start;
+}
+
+.quote-line-main {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
 }
 
 .modal-backdrop {

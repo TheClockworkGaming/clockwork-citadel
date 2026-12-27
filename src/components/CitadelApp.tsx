@@ -18,7 +18,8 @@ import {
   TAMPER_CHECKLIST,
 } from "@/lib/buy-scale";
 import { barcodeFor, shopifyTitle, skuFor } from "@/lib/catalog-ids";
-import { groupPrintings, type PrintingGroup } from "@/lib/printings";
+import { cardImageSrc, finishLabel, groupPrintings, type PrintingGroup } from "@/lib/printings";
+import { CardImage } from "@/components/CardImage";
 import { formatMoney, roundMoney } from "@/lib/money";
 import type {
   BuyRecord,
@@ -98,27 +99,19 @@ export function CitadelApp() {
       .catch(() => setLedger([]));
   }, [tab]);
 
-  const variants = useMemo(() => data?.catalog.variants ?? [], [data]);
-  const filtered = useMemo(() => {
-    if (query.trim().length >= 2 && searchHits) return searchHits;
-    const q = query.trim().toLowerCase();
-    return variants.filter((v) => {
-      if (game !== "ALL" && v.prefix !== game) return false;
-      if (!q) return true;
-      return `${v.name} ${v.setName} ${v.number} ${v.finish} ${v.prefix}`.toLowerCase().includes(q);
-    });
-  }, [variants, query, game, searchHits]);
+  const variants = useMemo(() => searchHits ?? [], [searchHits]);
+  const filtered = variants;
 
   useEffect(() => {
     const q = query.trim();
+    setSearchHits([]);
+    setSearchNote("");
     if (q.length < 2) {
-      setSearchHits(null);
-      setSearchNote("");
       setSearching(false);
       return;
     }
+    setSearching(true);
     const handle = window.setTimeout(() => {
-      setSearching(true);
       fetch(`/api/search?q=${encodeURIComponent(q)}&game=${encodeURIComponent(game)}`)
         .then(async (response) => {
           const json = (await response.json()) as { variants?: CardVariant[]; note?: string; error?: string };
@@ -206,6 +199,13 @@ export function CitadelApp() {
           ownerApproval: variant.market > 250,
           cap,
           capUsed: used + qty,
+          name: variant.name,
+          setName: variant.setName,
+          setCode: variant.setCode,
+          number: variant.number,
+          imageUrl: variant.imageUrl,
+          imageTcgId: variant.imageTcgId,
+          scryfallId: variant.scryfallId,
         },
       ]);
     }
@@ -423,8 +423,11 @@ export function CitadelApp() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
+              {query.trim().length < 2 ? (
+                <p className="muted">Search JustTCG by card name to look up live prices and build a quote.</p>
+              ) : null}
               {searching ? <p className="muted">Searching JustTCG…</p> : null}
-              {searchNote ? <p className="muted">{searchNote}</p> : null}
+              {searchNote && query.trim().length >= 2 ? <p className="muted">{searchNote}</p> : null}
               {query.trim().length >= 2 && !searching && filtered.length === 0 ? (
                 <p className="warn-text">No cards matched “{query.trim()}”.</p>
               ) : null}
@@ -443,7 +446,7 @@ export function CitadelApp() {
                 <input type="checkbox" checked={newSetPause} onChange={togglePause} />
                 New Set Days 1–14: Pause instead of −10 pts
               </label>
-              <PrintingList groups={groupPrintings(filtered)} onOpen={setOpenPrinting} />
+              {searching ? null : <PrintingList groups={groupPrintings(filtered)} onOpen={setOpenPrinting} />}
             </section>
 
             <QuotePanel
@@ -766,14 +769,31 @@ function QuotePanel(props: {
       {props.lines.length === 0 ? <p className="muted">Add cards, sealed, or slabs to build a quote.</p> : null}
       {props.lines.map((line) => (
         <div className="line-row" key={line.id}>
-          <div>
+          <div className="quote-line-main">
+            {line.kind === "single" && line.name ? (
+              <CardImage
+                src={cardImageSrc({
+                  prefix: line.prefix ?? "MTG",
+                  name: line.name,
+                  setName: line.setName ?? "",
+                  setCode: line.setCode ?? "",
+                  number: line.number ?? "",
+                  imageUrl: line.imageUrl,
+                  imageTcgId: line.imageTcgId,
+                  scryfallId: line.scryfallId,
+                })}
+                alt={`${line.name} thumbnail`}
+              />
+            ) : null}
+            <div>
             <strong>{line.title}</strong>
             <div className="muted">
-              {line.finish ?? line.kind} {line.condition ?? ""} · qty {line.qty}
+              {line.prefix && line.finish ? finishLabel(line.prefix, line.finish) : (line.finish ?? line.kind)} {line.condition ?? ""} · qty {line.qty}
               {line.bulk ? " · bulk bin" : ""}
               {line.paused ? " · paused" : ""}
             </div>
             {line.ownerApproval ? <div className="bad-text">Owner approval required</div> : null}
+            </div>
           </div>
           <div style={{ textAlign: "right" }}>
             <div className="money">{formatMoney((props.payout === "cash" ? line.cashEach : line.creditEach) * line.qty)}</div>

@@ -12,6 +12,8 @@ import { SAMPLE_CARDS, SAMPLE_VARIANTS } from "../src/lib/sample-catalog";
 import { mapJustTcgCards } from "../src/lib/justtcg";
 import { cardImageSrc, finishLabel, groupPrintings } from "../src/lib/printings";
 import { ENGLISH_ONLY, filterEnglishVariants, isEnglishCard, isEnglishGameId } from "../src/lib/english-only";
+import { defaultFinish } from "../src/lib/printings";
+import { isSealedOrJumboSingle } from "../src/lib/singles-filter";
 import { GAME_PREFIXES } from "../src/lib/types";
 
 describe("locked buy scale DA", () => {
@@ -183,5 +185,36 @@ describe("catalog and Shopify SOP", () => {
     ]);
     expect(mapped.map((variant) => variant.name)).toEqual(["Old Gnawbone"]);
     expect(filterEnglishVariants(mapped)).toHaveLength(1);
+  });
+
+  it("drops sealed boxes and jumbo cards from singles mapping", () => {
+    expect(isSealedOrJumboSingle({ name: "Charizard EX Box", number: "N/A" })).toBe(true);
+    expect(isSealedOrJumboSingle({ name: "Pikachu Jumbo", number: "25" })).toBe(true);
+    expect(isSealedOrJumboSingle({ name: "Old Gnawbone", number: "197" })).toBe(false);
+    const mapped = mapJustTcgCards([
+      {
+        name: "Charizard EX Box",
+        game: "Pokemon",
+        set_name: "Pokemon",
+        number: "N/A",
+        tcgplayerId: "999",
+        variants: [{ condition: "Near Mint", printing: "Normal", price: 356.9 }],
+      },
+      {
+        name: "Old Gnawbone",
+        game: "Magic: The Gathering",
+        set_name: "Adventures in the Forgotten Realms",
+        number: "197",
+        tcgplayerId: "243293",
+        variants: [
+          { condition: "Near Mint", printing: "Foil", price: 57.91 },
+          { condition: "Near Mint", printing: "Normal", price: 49.12 },
+        ],
+      },
+    ]);
+    expect(mapped.every((variant) => variant.name === "Old Gnawbone")).toBe(true);
+    const group = groupPrintings(mapped)[0]!;
+    expect(defaultFinish(group).finish).toBe("Normal");
+    expect(defaultFinish(group).market).toBe(49.12);
   });
 });

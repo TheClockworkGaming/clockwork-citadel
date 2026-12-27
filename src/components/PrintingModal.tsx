@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { CardImage } from "@/components/CardImage";
 import { copyCapForMarket, priceSingle } from "@/lib/buy-scale";
 import { formatMoney } from "@/lib/money";
-import { cardImageSrc, finishLabel, type PrintingGroup } from "@/lib/printings";
+import { cardImageSrc, defaultFinish, finishLabel, type PrintingGroup } from "@/lib/printings";
 import { CONDITIONS, type CardVariant, type Condition, type PayoutMode } from "@/lib/types";
 
 export function PrintingModal({
@@ -26,10 +26,11 @@ export function PrintingModal({
   onClose: () => void;
   onAdd: (variant: CardVariant, condition: Condition, qty: number, hotlist: boolean) => void;
 }) {
-  const [finishId, setFinishId] = useState(group.finishes[0]?.id ?? "");
+  const initialFinish = defaultFinish(group);
+  const [finishId, setFinishId] = useState(initialFinish.id);
   const [condition, setCondition] = useState<Condition>("NM");
   const [qty, setQty] = useState(1);
-  const [hotlist, setHotlist] = useState(Boolean(group.finishes[0]?.hotlist));
+  const [hotlist, setHotlist] = useState(Boolean(initialFinish.hotlist));
   const variant = group.finishes.find((item) => item.id === finishId) ?? group.finishes[0];
 
   const cash = useMemo(() => {
@@ -81,7 +82,7 @@ export function PrintingModal({
             <p className="muted">Market {formatMoney(variant.market)}</p>
 
             <div className="chip-row" style={{ marginTop: 12 }}>
-              {group.finishes.map((finish) => (
+              {[...group.finishes].sort((a, b) => Number(b.id === defaultFinish(group).id) - Number(a.id === defaultFinish(group).id)).map((finish) => (
                 <button
                   key={finish.id}
                   className={`chip ${finish.id === variant.id ? "active" : ""}`}

@@ -2,7 +2,7 @@
 
 import { CardImage } from "@/components/CardImage";
 import { formatMoney } from "@/lib/money";
-import { cardImageSrc, finishLabel, type PrintingGroup } from "@/lib/printings";
+import { cardImageSrc, defaultFinish, finishLabel, type PrintingGroup } from "@/lib/printings";
 
 export function PrintingList({
   groups,
@@ -14,8 +14,7 @@ export function PrintingList({
   return (
     <div>
       {groups.map((group) => {
-        const markets = group.finishes.map((finish) => finish.market);
-        const low = Math.min(...markets);
+        const low = defaultFinish(group).market;
         return (
           <button key={group.key} className="printing-row" onClick={() => onOpen(group)}>
             <CardImage src={cardImageSrc(group)} alt={`${group.name} ${group.setName}`} />

@@ -1,13 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { PrintingList } from "@/components/PrintingList";
 import { PrintingModal } from "@/components/PrintingModal";
 import { priceSingle } from "@/lib/buy-scale";
 import { formatMoney, roundMoney } from "@/lib/money";
 import { groupPrintings, type PrintingGroup } from "@/lib/printings";
-import { SAMPLE_VARIANTS } from "@/lib/sample-catalog";
 import {
   CONDITIONS,
   GAME_PREFIXES,
@@ -26,24 +25,19 @@ export default function EstimatePage() {
   const [hits, setHits] = useState<CardVariant[] | null>(null);
   const [note, setNote] = useState("");
   const [openPrinting, setOpenPrinting] = useState<PrintingGroup | null>(null);
+  const [searching, setSearching] = useState(false);
 
-  const filtered = useMemo(() => {
-    if (query.trim().length >= 2 && hits) return hits;
-    const q = query.trim().toLowerCase();
-    return SAMPLE_VARIANTS.filter((v) => {
-      if (game !== "ALL" && v.prefix !== game) return false;
-      if (!q) return true;
-      return `${v.name} ${v.setName} ${v.finish}`.toLowerCase().includes(q);
-    });
-  }, [game, query, hits]);
+  const filtered = hits ?? [];
 
   useEffect(() => {
     const q = query.trim();
+    setHits([]);
+    setNote("");
     if (q.length < 2) {
-      setHits(null);
-      setNote("");
+      setSearching(false);
       return;
     }
+    setSearching(true);
     const handle = window.setTimeout(() => {
       fetch(`/api/search?q=${encodeURIComponent(q)}&game=${encodeURIComponent(game)}`)
         .then((response) => response.json())
@@ -54,7 +48,8 @@ export default function EstimatePage() {
         .catch(() => {
           setHits([]);
           setNote("Search failed.");
-        });
+        })
+        .finally(() => setSearching(false));
     }, 300);
     return () => window.clearTimeout(handle);
   }, [query, game]);
@@ -106,7 +101,11 @@ export default function EstimatePage() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          {note ? <p className="muted">{note}</p> : null}
+          {query.trim().length < 2 ? (
+            <p className="muted">Search JustTCG by card name to look up live prices and build a quote.</p>
+          ) : null}
+          {searching ? <p className="muted">Searching JustTCG…</p> : null}
+          {note && query.trim().length >= 2 ? <p className="muted">{note}</p> : null}
           <div className="chip-row" style={{ marginTop: 10 }}>
             {CONDITIONS.map((c) => (
               <button key={c} className={`chip ${condition === c ? "active" : ""}`} onClick={() => setCondition(c)}>
@@ -142,10 +141,10 @@ export default function EstimatePage() {
         </section>
 
         <section className="panel" style={{ marginTop: 14 }}>
-          {query.trim().length >= 2 && filtered.length === 0 ? (
+          {query.trim().length >= 2 && !searching && filtered.length === 0 ? (
             <p className="warn-text">No cards matched “{query.trim()}”.</p>
           ) : null}
-          <PrintingList groups={groupPrintings(filtered)} onOpen={setOpenPrinting} />
+          {searching ? null : <PrintingList groups={groupPrintings(filtered)} onOpen={setOpenPrinting} />}
         </section>
       </main>
       {picked.length ? (

@@ -17,7 +17,7 @@ export async function GET(request: Request) {
   }
 
   const now = Date.now();
-  if (last.citadelSearchAt && now - last.citadelSearchAt < 250) {
+  if (last.citadelSearchAt && now - last.citadelSearchAt < 80) {
     return Response.json({ error: "Search is limited to a few requests per second." }, { status: 429 });
   }
   last.citadelSearchAt = now;

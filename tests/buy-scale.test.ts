@@ -14,6 +14,8 @@ import { cardImageSrc, finishLabel, groupPrintings } from "../src/lib/printings"
 import { ENGLISH_ONLY, filterEnglishVariants, isEnglishCard, isEnglishGameId } from "../src/lib/english-only";
 import { defaultFinish } from "../src/lib/printings";
 import { isSealedOrJumboSingle } from "../src/lib/singles-filter";
+import { resetLinePrice, roundLineTotal, roundQuoteTotal, setLineUnit } from "../src/lib/quote-pricing";
+import type { QuoteLine } from "../src/lib/types";
 import { GAME_PREFIXES } from "../src/lib/types";
 
 describe("locked buy scale DA", () => {
@@ -216,5 +218,33 @@ describe("catalog and Shopify SOP", () => {
     const group = groupPrintings(mapped)[0]!;
     expect(defaultFinish(group).finish).toBe("Normal");
     expect(defaultFinish(group).market).toBe(49.12);
+  });
+
+  it("rounds negotiated offers down and up to whole dollars", () => {
+    const line: QuoteLine = {
+      id: "1",
+      kind: "single",
+      title: "Test",
+      qty: 1,
+      market: 40,
+      hotlist: false,
+      newSet: false,
+      cashEach: 22.7,
+      creditEach: 24.7,
+      scaleCashEach: 22.7,
+      scaleCreditEach: 24.7,
+      bulk: false,
+      paused: false,
+      ownerApproval: false,
+      cap: 2,
+      capUsed: 1,
+    };
+    expect(roundLineTotal(line, "cash", "down").cashEach).toBe(22);
+    expect(roundLineTotal(line, "cash", "up").cashEach).toBe(23);
+    expect(setLineUnit(line, "cash", 20).priceEdited).toBe(true);
+    expect(resetLinePrice(setLineUnit(line, "cash", 20)).cashEach).toBe(22.7);
+    const rounded = roundQuoteTotal([line, { ...line, id: "2", cashEach: 68.77, scaleCashEach: 68.77 }], "cash", "down");
+    const total = rounded.reduce((sum, item) => sum + item.cashEach * item.qty, 0);
+    expect(Math.round(total)).toBe(91);
   });
 });

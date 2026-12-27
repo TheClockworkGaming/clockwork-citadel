@@ -43,6 +43,11 @@ export default async function AgreementPage({ params }: { params: Promise<{ id: 
           <p>Cash payout is over $200. This agreement is required before funds are released.</p>
         ) : null}
         {buy.ownerApproval ? <p>Owner approval was required for this purchase.</p> : null}
+        {buy.shopify?.status === "synced" ? (
+          <p>Shopify POS sync succeeded.</p>
+        ) : (
+          <p>Shopify sync failed: {buy.shopify?.error ?? "not synced"}</p>
+        )}
         <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 16 }}>
           <thead>
             <tr>

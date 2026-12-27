@@ -94,8 +94,8 @@ export async function setNewSetPause(pause: boolean): Promise<void> {
   );
 }
 
-function parsePayload(payload: BuyRow["payload"]): { lines: QuoteLine[] } {
-  if (typeof payload === "string") return JSON.parse(payload) as { lines: QuoteLine[] };
+function parsePayload(payload: BuyRow["payload"]): { lines: QuoteLine[]; shopify?: BuyRecord["shopify"] } {
+  if (typeof payload === "string") return JSON.parse(payload) as { lines: QuoteLine[]; shopify?: BuyRecord["shopify"] };
   return payload;
 }
 
@@ -116,6 +116,7 @@ function toBuy(row: BuyRow): BuyRecord {
     ownerApproval: Boolean(row.owner_approval),
     agreementRequired: Boolean(row.agreement_required),
     lines: parsePayload(row.payload).lines ?? [],
+    shopify: parsePayload(row.payload).shopify,
   };
 }
 
@@ -169,10 +170,22 @@ export async function saveBuy(input: {
       input.customer.under18,
       input.ownerApproval,
       input.agreementRequired,
-      JSON.stringify({ lines: input.lines }),
+      JSON.stringify({ lines: input.lines, shopify: { status: "pending" } }),
     ],
   );
   const saved = await getBuy(input.id);
+  if (!saved) throw new Error("Buy was not saved");
+  return saved;
+}
+
+export async function updateBuyShopify(id: string, shopify: NonNullable<BuyRecord["shopify"]>): Promise<BuyRecord> {
+  const buy = await getBuy(id);
+  if (!buy) throw new Error("Buy not found");
+  await sql("update buys set payload = $2::jsonb where id = $1", [
+    id,
+    JSON.stringify({ lines: buy.lines, shopify }),
+  ]);
+  const saved = await getBuy(id);
   if (!saved) throw new Error("Buy was not saved");
   return saved;
 }

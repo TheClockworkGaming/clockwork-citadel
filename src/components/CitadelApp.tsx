@@ -21,6 +21,13 @@ import { barcodeFor, shopifyTitle, skuFor } from "@/lib/catalog-ids";
 import { cardImageSrc, finishLabel, groupPrintings, type PrintingGroup } from "@/lib/printings";
 import { CardImage } from "@/components/CardImage";
 import { formatMoney, roundMoney } from "@/lib/money";
+import {
+  resetLinePrice,
+  resetQuotePrices,
+  roundLineTotal,
+  roundQuoteTotal,
+  setLineUnit,
+} from "@/lib/quote-pricing";
 import type {
   BuyRecord,
   CardVariant,
@@ -92,7 +99,7 @@ export function CitadelApp() {
   }, []);
 
   useEffect(() => {
-    if (tab !== "ledger") return;
+    if (tab !== "ledger" && tab !== "shopify") return;
     fetch("/api/ledger")
       .then((r) => r.json())
       .then((json: { buys: BuyRecord[] }) => setLedger(json.buys ?? []))
@@ -194,6 +201,9 @@ export function CitadelApp() {
           newSet: Boolean(variant.newSet),
           cashEach: cash.offer,
           creditEach: credit.offer,
+          scaleCashEach: cash.offer,
+          scaleCreditEach: credit.offer,
+          priceEdited: false,
           bulk: cash.bulk,
           paused: cash.paused,
           ownerApproval: variant.market > 250,
@@ -239,6 +249,9 @@ export function CitadelApp() {
         newSet: false,
         cashEach: cash.offer,
         creditEach: credit.offer,
+        scaleCashEach: cash.offer,
+        scaleCreditEach: credit.offer,
+        priceEdited: false,
         bulk: false,
         paused: false,
         ownerApproval: cash.ownerApproval,
@@ -271,6 +284,9 @@ export function CitadelApp() {
         newSet: false,
         cashEach: cash.offer,
         creditEach: credit.offer,
+        scaleCashEach: cash.offer,
+        scaleCreditEach: credit.offer,
+        priceEdited: false,
         bulk: false,
         paused: false,
         ownerApproval: cash.ownerApproval,
@@ -280,6 +296,25 @@ export function CitadelApp() {
       },
     ]);
     setNotice("");
+  }
+
+  async function retryShopify(id: string) {
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/buys/${id}/shopify`, { method: "POST" });
+      const json = (await response.json()) as { buy?: BuyRecord; error?: string };
+      if (!response.ok || !json.buy) throw new Error(json.error ?? "Shopify retry failed");
+      setLedger((current) => current.map((buy) => (buy.id === id ? json.buy! : buy)));
+      setNotice(
+        json.buy.shopify?.status === "synced"
+          ? `Shopify sync succeeded for ${id}.`
+          : `Shopify sync failed for ${id}: ${json.buy.shopify?.error ?? "unknown error"}`,
+      );
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Shopify retry failed");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function completeBuy() {
@@ -297,11 +332,15 @@ export function CitadelApp() {
       setLines([]);
       setCustomer(emptyCustomer);
       await load();
+      const shopifyNote =
+        json.buy.shopify?.status === "synced"
+          ? "Shopify POS sync succeeded."
+          : `Shopify sync failed: ${json.buy.shopify?.error ?? "unknown error"}`;
       if (json.buy.agreementRequired) {
         window.location.href = `/agreement/${json.buy.id}`;
         return;
       }
-      setNotice(`Buy ${json.buy.id} saved to the ledger.`);
+      setNotice(`Buy ${json.buy.id} saved to the ledger. ${shopifyNote}`);
       setTab("ledger");
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Buy failed");
@@ -633,6 +672,15 @@ export function CitadelApp() {
                       Print purchase agreement
                     </Link>
                   ) : null}
+                  <div className={buy.shopify?.status === "synced" ? "good-text" : "warn-text"}>
+                    Shopify: {buy.shopify?.status ?? "not synced"}
+                    {buy.shopify?.error ? ` · ${buy.shopify.error}` : ""}
+                  </div>
+                  {buy.shopify?.status !== "synced" ? (
+                    <button className="btn secondary" style={{ marginTop: 8 }} onClick={() => retryShopify(buy.id)}>
+                      Retry Shopify Sync
+                    </button>
+                  ) : null}
                 </div>
                 <div className="money">{formatMoney(buy.payoutTotal)}</div>
               </div>
@@ -674,6 +722,27 @@ export function CitadelApp() {
                 </button>
               </div>
             ))}
+            {ledger.length === 0 ? null : (
+              <div style={{ marginBottom: 12 }}>
+                <strong>Recent buys</strong>
+                {ledger.slice(0, 8).map((buy) => (
+                  <div className="card-row" key={buy.id}>
+                    <div>
+                      <div>{buy.id}</div>
+                      <div className={buy.shopify?.status === "synced" ? "good-text" : "warn-text"}>
+                        Shopify: {buy.shopify?.status ?? "not synced"}
+                        {buy.shopify?.error ? ` · ${buy.shopify.error}` : ""}
+                      </div>
+                    </div>
+                    {buy.shopify?.status !== "synced" ? (
+                      <button className="btn secondary" onClick={() => retryShopify(buy.id)}>
+                        Retry Shopify Sync
+                      </button>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            )}
             {shopifyPreview ? (
               <pre
                 style={{
@@ -797,6 +866,48 @@ function QuotePanel(props: {
           </div>
           <div style={{ textAlign: "right" }}>
             <div className="money">{formatMoney((props.payout === "cash" ? line.cashEach : line.creditEach) * line.qty)}</div>
+            <input
+              className="field"
+              style={{ marginTop: 6, minHeight: 40 }}
+              type="number"
+              step="0.01"
+              min="0"
+              aria-label={`Offer for ${line.title}`}
+              value={props.payout === "cash" ? line.cashEach : line.creditEach}
+              onChange={(e) =>
+                props.setLines(
+                  props.lines.map((item) =>
+                    item.id === line.id ? setLineUnit(item, props.payout, Number(e.target.value)) : item,
+                  ),
+                )
+              }
+            />
+            <div className="chip-row" style={{ justifyContent: "flex-end", marginTop: 6 }}>
+              <button
+                className="chip"
+                onClick={() =>
+                  props.setLines(props.lines.map((item) => (item.id === line.id ? roundLineTotal(item, props.payout, "down") : item)))
+                }
+              >
+                -$
+              </button>
+              <button
+                className="chip"
+                onClick={() =>
+                  props.setLines(props.lines.map((item) => (item.id === line.id ? roundLineTotal(item, props.payout, "up") : item)))
+                }
+              >
+                +$
+              </button>
+            </div>
+            {line.priceEdited ? (
+              <div className="muted" style={{ marginTop: 4 }}>
+                Edited · scale {formatMoney(props.payout === "cash" ? (line.scaleCashEach ?? line.cashEach) : (line.scaleCreditEach ?? line.creditEach))}
+                <button className="btn secondary" style={{ marginLeft: 6 }} onClick={() => props.setLines(props.lines.map((item) => (item.id === line.id ? resetLinePrice(item) : item)))}>
+                  Reset
+                </button>
+              </div>
+            ) : null}
             <button className="btn secondary" onClick={() => props.setLines(props.lines.filter((l) => l.id !== line.id))}>
               Remove
             </button>
@@ -811,6 +922,19 @@ function QuotePanel(props: {
         <div className="money" style={{ fontSize: "1.4rem" }}>
           {formatMoney(props.payoutTotal)}
         </div>
+      </div>
+      <div className="chip-row" style={{ marginTop: 8 }}>
+        <button className="chip" onClick={() => props.setLines(roundQuoteTotal(props.lines, props.payout, "down"))}>
+          Round total down
+        </button>
+        <button className="chip" onClick={() => props.setLines(roundQuoteTotal(props.lines, props.payout, "up"))}>
+          Round total up
+        </button>
+        {props.lines.some((line) => line.priceEdited) ? (
+          <button className="chip" onClick={() => props.setLines(resetQuotePrices(props.lines))}>
+            Reset offers
+          </button>
+        ) : null}
       </div>
       {props.ownerApproval ? <p className="bad-text">Owner Approval Required — a card or this quote is over $250.</p> : null}
       {props.payout === "credit" ? (

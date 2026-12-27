@@ -1,5 +1,6 @@
 import { cashAgreementRequired, copyCapForMarket, quoteNeedsOwnerApproval, SEALED_MAX_UNITS } from "@/lib/buy-scale";
 import { resolveVariant } from "@/lib/justtcg";
+import { syncBuyToShopify } from "@/lib/shopify-sync";
 import { addInventory, addSealedInventory, getInventory, getSealedInventory, saveBuy } from "@/lib/store";
 import type { CustomerInfo, PayoutMode, QuoteLine } from "@/lib/types";
 
@@ -88,5 +89,6 @@ export async function POST(request: Request) {
     if (line.kind === "sealed" && line.sku) await addSealedInventory(line.sku, Number(line.qty));
   }
 
-  return Response.json({ buy: saved }, { headers: { "cache-control": "private, no-store" } });
+  const synced = await syncBuyToShopify(saved);
+  return Response.json({ buy: synced }, { headers: { "cache-control": "private, no-store" } });
 }

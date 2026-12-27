@@ -118,6 +118,9 @@ export type QuoteLine = {
   newSet: boolean;
   cashEach: number;
   creditEach: number;
+  scaleCashEach?: number;
+  scaleCreditEach?: number;
+  priceEdited?: boolean;
   bulk: boolean;
   paused: boolean;
   ownerApproval: boolean;
@@ -151,4 +154,11 @@ export type BuyRecord = {
   ownerApproval: boolean;
   agreementRequired: boolean;
   lines: QuoteLine[];
+  shopify?: ShopifySyncState;
+};
+
+export type ShopifySyncState = {
+  status: "pending" | "synced" | "failed" | "skipped";
+  error?: string;
+  products?: Array<{ lineId: string; title: string; productId?: string; error?: string }>;
 };

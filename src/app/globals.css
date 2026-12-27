@@ -321,6 +321,76 @@ button {
   min-height: 44px;
 }
 
+.card-art {
+  width: 56px;
+  height: 78px;
+  object-fit: cover;
+  border-radius: 8px;
+  background: #2a2116;
+  flex: 0 0 auto;
+}
+
+.card-art.large {
+  width: min(280px, 100%);
+  height: auto;
+  aspect-ratio: 5 / 7;
+}
+
+.printing-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.printing-copy {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(8, 6, 4, 0.72);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+}
+
+.modal-card {
+  width: min(720px, 100%);
+  max-height: min(92dvh, 900px);
+  overflow: auto;
+  background: var(--bg-raise);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 16px;
+}
+
+.modal-close {
+  float: right;
+}
+
+.modal-grid {
+  display: grid;
+  gap: 16px;
+}
+
+@media (min-width: 720px) {
+  .modal-backdrop { align-items: center; }
+  .modal-grid { grid-template-columns: 240px 1fr; align-items: start; }
+}
+
 .agreement {
   background: white;
   color: #1a140e;

@@ -2,8 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { PrintingList } from "@/components/PrintingList";
+import { PrintingModal } from "@/components/PrintingModal";
 import { priceSingle } from "@/lib/buy-scale";
 import { formatMoney, roundMoney } from "@/lib/money";
+import { groupPrintings, type PrintingGroup } from "@/lib/printings";
 import { SAMPLE_VARIANTS } from "@/lib/sample-catalog";
 import {
   CONDITIONS,
@@ -22,6 +25,7 @@ export default function EstimatePage() {
   const [picked, setPicked] = useState<CardVariant[]>([]);
   const [hits, setHits] = useState<CardVariant[] | null>(null);
   const [note, setNote] = useState("");
+  const [openPrinting, setOpenPrinting] = useState<PrintingGroup | null>(null);
 
   const filtered = useMemo(() => {
     if (query.trim().length >= 2 && hits) return hits;
@@ -141,39 +145,7 @@ export default function EstimatePage() {
           {query.trim().length >= 2 && filtered.length === 0 ? (
             <p className="warn-text">No cards matched “{query.trim()}”.</p>
           ) : null}
-          {filtered.map((variant) => {
-            const offer = priceSingle({
-              prefix: variant.prefix,
-              market: variant.market,
-              condition,
-              payout,
-            });
-            const selected = picked.some((item) => item.id === variant.id);
-            return (
-              <div className="card-row" key={variant.id}>
-                <div>
-                  <strong>
-                    {variant.prefix} · {variant.name}
-                  </strong>
-                  <div className="muted">
-                    {variant.setName} #{variant.number} · {variant.finish} · market {formatMoney(variant.market)}
-                  </div>
-                </div>
-                <div style={{ textAlign: "right" }}>
-                  <div className="money">{offer.bulk ? "Bulk bin" : formatMoney(offer.offer)}</div>
-                  <button
-                    className="btn secondary"
-                    style={{ marginTop: 8 }}
-                    onClick={() =>
-                      setPicked(selected ? picked.filter((item) => item.id !== variant.id) : [...picked, variant])
-                    }
-                  >
-                    {selected ? "Remove" : "Add"}
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+          <PrintingList groups={groupPrintings(filtered)} onOpen={setOpenPrinting} />
         </section>
       </main>
       {picked.length ? (
@@ -197,6 +169,24 @@ export default function EstimatePage() {
             30040.
           </span>
         </div>
+      ) : null}
+      {openPrinting ? (
+        <PrintingModal
+          group={openPrinting}
+          payout={payout}
+          inventory={{}}
+          quoteQty={() => 0}
+          newSetPause={false}
+          mode="estimate"
+          onClose={() => setOpenPrinting(null)}
+          onAdd={(variant, nextCondition) => {
+            setCondition(nextCondition);
+            setPicked((current) =>
+              current.some((item) => item.id === variant.id) ? current : [...current, variant],
+            );
+            setOpenPrinting(null);
+          }}
+        />
       ) : null}
     </div>
   );

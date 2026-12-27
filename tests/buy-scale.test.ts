@@ -10,6 +10,8 @@ import {
 import { barcodeFor, shopifyTitle, skuFor } from "../src/lib/catalog-ids";
 import { SAMPLE_CARDS, SAMPLE_VARIANTS } from "../src/lib/sample-catalog";
 import { mapJustTcgCards } from "../src/lib/justtcg";
+import { cardImageSrc, finishLabel, groupPrintings } from "../src/lib/printings";
+import { ENGLISH_ONLY, filterEnglishVariants, isEnglishCard, isEnglishGameId } from "../src/lib/english-only";
 import { GAME_PREFIXES } from "../src/lib/types";
 
 describe("locked buy scale DA", () => {
@@ -128,7 +130,7 @@ describe("catalog and Shopify SOP", () => {
         set_name: "Adventures in the Forgotten Realms",
         number: "197",
         rarity: "Mythic",
-        tcgplayerId: "242570",
+        tcgplayerId: "243293",
         variants: [
           { condition: "Near Mint", printing: "Normal", price: 18.4 },
           { condition: "Near Mint", printing: "Foil", price: 27.1 },
@@ -139,5 +141,47 @@ describe("catalog and Shopify SOP", () => {
     expect(variants[0]?.name).toBe("Old Gnawbone");
     expect(variants[0]?.prefix).toBe("MTG");
     expect(variants.some((variant) => variant.finish === "Foil" && variant.market === 27.1)).toBe(true);
+    expect(variants[0]?.imageTcgId).toBe("243293");
+    const groups = groupPrintings(variants);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.finishes).toHaveLength(2);
+    expect(finishLabel("MTG", "Normal")).toBe("Non-Foil");
+    expect(cardImageSrc(groups[0]!)).toContain("tcgplayerId=243293");
+  });
+
+  it("keeps English-only game IDs and drops Japanese or CJK printings", () => {
+    expect(ENGLISH_ONLY).toBe(true);
+    expect(isEnglishGameId("pokemon")).toBe(true);
+    expect(isEnglishGameId("pokemon-japan")).toBe(false);
+    expect(isEnglishCard({ game: "Pokemon Japan", name: "Charizard", setName: "Base Set" })).toBe(false);
+    expect(isEnglishCard({ game: "Pokemon", name: "リザードン", setName: "Base Set" })).toBe(false);
+    const mapped = mapJustTcgCards([
+      {
+        name: "Old Gnawbone",
+        game: "Magic: The Gathering",
+        set_name: "Adventures in the Forgotten Realms",
+        number: "197",
+        tcgplayerId: "243293",
+        variants: [{ condition: "Near Mint", printing: "Normal", price: 49, language: "English" }],
+      },
+      {
+        name: "Charizard",
+        game: "Pokemon Japan",
+        set_name: "Base Set",
+        number: "4",
+        tcgplayerId: "1",
+        variants: [{ condition: "Near Mint", printing: "Holofoil", price: 400, language: "Japanese" }],
+      },
+      {
+        name: "Pikachu",
+        game: "Pokemon",
+        set_name: "Japanese Promo",
+        number: "025",
+        tcgplayerId: "2",
+        variants: [{ condition: "Near Mint", printing: "Normal", price: 12, language: "Japanese" }],
+      },
+    ]);
+    expect(mapped.map((variant) => variant.name)).toEqual(["Old Gnawbone"]);
+    expect(filterEnglishVariants(mapped)).toHaveLength(1);
   });
 });

@@ -62,6 +62,9 @@ export type CardVariant = {
   rarity: string;
   hotlist?: boolean;
   newSet?: boolean;
+  imageUrl?: string;
+  imageTcgId?: string;
+  scryfallId?: string;
 };
 
 export type CardRecord = {

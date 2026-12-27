@@ -29,12 +29,14 @@ function card(seed: CardSeed): CardRecord {
     rarity: seed.rarity,
     hotlist: v.hotlist,
     newSet: v.newSet,
+    imageTcgId: /^\d{1,10}$/.test(seed.tcgId) && seed.name === "Old Gnawbone" ? seed.tcgId : undefined,
   }));
   return { ...seed, id, variants };
 }
 
 const SEEDS: CardSeed[] = [
   // Magic: The Gathering
+  { prefix: "MTG", name: "Old Gnawbone", setName: "Adventures in the Forgotten Realms", setCode: "AFR", number: "197", tcgId: "243293", rarity: "Mythic", variants: [{ finish: "Normal", market: 49.12 }, { finish: "Foil", market: 57.91 }] },
   { prefix: "MTG", name: "Plains", setName: "Foundations", setCode: "FDN", number: "278", tcgId: "580001", rarity: "Basic Land", variants: [{ finish: "Normal", market: 0.15 }] },
   { prefix: "MTG", name: "Lightning Bolt", setName: "Foundations", setCode: "FDN", number: "212", tcgId: "580212", rarity: "Uncommon", variants: [{ finish: "Normal", market: 1.45, hotlist: true }, { finish: "Foil", market: 4.2 }] },
   { prefix: "MTG", name: "Counterspell", setName: "Dominaria Remastered", setCode: "DMR", number: "45", tcgId: "489045", rarity: "Uncommon", variants: [{ finish: "Normal", market: 2.75 }, { finish: "Foil", market: 8.4 }] },

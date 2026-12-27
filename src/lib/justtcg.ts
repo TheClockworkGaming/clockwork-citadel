@@ -1,4 +1,12 @@
 import { finishCode, variantId } from "./catalog-ids";
+import {
+  ENGLISH_ONLY,
+  englishGameId,
+  filterEnglishVariants,
+  isEnglishCard,
+  isEnglishGameId,
+  isEnglishLanguage,
+} from "./english-only";
 import { SAMPLE_VARIANTS, findVariant } from "./sample-catalog";
 import { getLiveVariant, saveLiveVariants } from "./store";
 import type { CardVariant, GamePrefix } from "./types";
@@ -39,10 +47,18 @@ type JustTcgCard = {
   number?: string;
   rarity?: string;
   tcgplayerId?: string | number | null;
+  tcgplayer_id?: string | number | null;
+  scryfallId?: string | null;
+  scryfall_id?: string | null;
+  imageUrl?: string | null;
+  image_url?: string | null;
+  image?: string | null;
+  language?: string | null;
   variants?: Array<{
     condition?: string;
     printing?: string;
     price?: number | null;
+    language?: string | null;
   }>;
 };
 
@@ -78,7 +94,7 @@ function sampleSnapshot(note: string): CatalogSnapshot {
     mode: "sample",
     refreshedAt: null,
     nextRefreshAt: null,
-    variants: SAMPLE_VARIANTS,
+    variants: filterEnglishVariants(SAMPLE_VARIANTS),
     note,
   };
 }
@@ -108,15 +124,19 @@ async function resolveGameId(prefix: GamePrefix): Promise<string> {
     const json = (await justTcgGet("/games")) as { data?: Array<{ id?: string; name?: string }> };
     const games = json.data ?? [];
     const hints = GAME_NAME_HINTS[prefix];
-    const match = games.find((game) => hints.some((hint) => (game.name ?? "").toLowerCase().includes(hint)));
-    if (match?.id) {
+    const match = games.find((game) => {
+      const name = (game.name ?? "").toLowerCase();
+      if (ENGLISH_ONLY && (name.includes("japan") || !isEnglishGameId(game.id ?? ""))) return false;
+      return hints.some((hint) => name.includes(hint));
+    });
+    if (match?.id && (!ENGLISH_ONLY || isEnglishGameId(match.id))) {
       memory.citadelGameIds = { ...(memory.citadelGameIds ?? {}), [prefix]: match.id };
       return match.id;
     }
   } catch {
     // Fall through to the known slug list.
   }
-  return GAME_FALLBACKS[prefix][0];
+  return ENGLISH_ONLY ? englishGameId(prefix) : GAME_FALLBACKS[prefix][0];
 }
 
 function prefixFromGame(game: string | undefined): GamePrefix | null {
@@ -137,12 +157,28 @@ function isNearMint(condition: string | undefined): boolean {
 export function mapJustTcgCards(cards: JustTcgCard[], fallbackPrefix?: GamePrefix): CardVariant[] {
   const mapped: CardVariant[] = [];
   for (const card of cards) {
+    if (
+      !isEnglishCard({
+        game: card.game,
+        name: card.name,
+        setName: card.set_name,
+        set: card.set,
+        language: card.language,
+      })
+    ) {
+      continue;
+    }
     const prefix = prefixFromGame(card.game) ?? fallbackPrefix;
     if (!prefix) continue;
-    const tcgId = String(card.tcgplayerId ?? card.id ?? "").trim();
+    const tcgplayerId = String(card.tcgplayerId ?? card.tcgplayer_id ?? "").trim();
+    const tcgId = tcgplayerId || String(card.id ?? "").trim();
     if (!tcgId) continue;
+    const imageTcgId = /^\d{1,10}$/.test(tcgplayerId) ? tcgplayerId : undefined;
+    const imageUrl = [card.imageUrl, card.image_url, card.image].find((value) => typeof value === "string" && value.startsWith("https://")) ?? undefined;
+    const scryfallId = String(card.scryfallId ?? card.scryfall_id ?? "").trim() || undefined;
     const byPrinting = new Map<string, { printing: string; price: number }>();
     for (const variant of card.variants ?? []) {
+      if (!isEnglishLanguage(variant.language)) continue;
       const printing = (variant.printing ?? "Normal").trim() || "Normal";
       const price = Number(variant.price ?? 0);
       if (!Number.isFinite(price) || price < 0) continue;
@@ -167,6 +203,9 @@ export function mapJustTcgCards(cards: JustTcgCard[], fallbackPrefix?: GamePrefi
         finish: entry.printing,
         market: entry.price,
         rarity: card.rarity ?? "",
+        imageUrl,
+        imageTcgId,
+        scryfallId,
       });
     }
   }
@@ -257,7 +296,7 @@ export async function getCatalog(force = false): Promise<CatalogSnapshot> {
   }
 
   try {
-    const variants = await fetchJustTcgPrices(SAMPLE_VARIANTS);
+    const variants = filterEnglishVariants(await fetchJustTcgPrices(SAMPLE_VARIANTS));
     const fetchedAt = Date.now();
     memory.citadelCatalog = {
       fetchedAt,
@@ -279,7 +318,7 @@ export async function getCatalog(force = false): Promise<CatalogSnapshot> {
 
 function sampleSearch(query: string, game: GamePrefix | "ALL"): CardVariant[] {
   const q = query.trim().toLowerCase();
-  return SAMPLE_VARIANTS.filter((variant) => {
+  return filterEnglishVariants(SAMPLE_VARIANTS).filter((variant) => {
     if (game !== "ALL" && variant.prefix !== game) return false;
     return `${variant.name} ${variant.setName} ${variant.number} ${variant.finish}`.toLowerCase().includes(q);
   });
@@ -292,7 +331,7 @@ export async function searchCatalog(query: string, game: GamePrefix | "ALL" = "A
     return {
       mode: catalog.mode,
       query: q,
-      variants: catalog.variants.filter((variant) => game === "ALL" || variant.prefix === game),
+      variants: filterEnglishVariants(catalog.variants).filter((variant) => game === "ALL" || variant.prefix === game),
       note: catalog.note,
     };
   }
@@ -311,9 +350,23 @@ export async function searchCatalog(query: string, game: GamePrefix | "ALL" = "A
       q,
       limit: "20",
     });
-    if (game !== "ALL") params.set("game", await resolveGameId(game));
-    const json = (await justTcgGet(`/cards?${params.toString()}`)) as { data?: JustTcgCard[] };
-    let variants = mapJustTcgCards(json.data ?? [], game === "ALL" ? undefined : game);
+    if (game !== "ALL") {
+      const gameId = await resolveGameId(game);
+      if (ENGLISH_ONLY && !isEnglishGameId(gameId)) {
+        throw new Error("Non-English game IDs are disabled");
+      }
+      params.set("game", gameId);
+    }
+    if (ENGLISH_ONLY) params.set("language", "English");
+    let json: { data?: JustTcgCard[] };
+    try {
+      json = (await justTcgGet(`/cards?${params.toString()}`)) as { data?: JustTcgCard[] };
+    } catch (error) {
+      if (!ENGLISH_ONLY) throw error;
+      params.delete("language");
+      json = (await justTcgGet(`/cards?${params.toString()}`)) as { data?: JustTcgCard[] };
+    }
+    let variants = filterEnglishVariants(mapJustTcgCards(json.data ?? [], game === "ALL" ? undefined : game));
     if (game !== "ALL") variants = variants.filter((variant) => variant.prefix === game);
     await remember(variants);
     return {

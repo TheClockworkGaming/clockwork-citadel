@@ -1,0 +1,75 @@
+import type { CardVariant, GamePrefix } from "./types";
+
+export type PrintingGroup = {
+  key: string;
+  cardId: string;
+  prefix: GamePrefix;
+  name: string;
+  setName: string;
+  setCode: string;
+  number: string;
+  rarity: string;
+  imageUrl?: string;
+  imageTcgId?: string;
+  scryfallId?: string;
+  finishes: CardVariant[];
+};
+
+export function printingKey(variant: CardVariant): string {
+  return `${variant.prefix}|${variant.name}|${variant.setName}|${variant.number || variant.cardId}`;
+}
+
+export function groupPrintings(variants: CardVariant[]): PrintingGroup[] {
+  const groups = new Map<string, PrintingGroup>();
+  for (const variant of variants) {
+    const key = printingKey(variant);
+    const existing = groups.get(key);
+    if (existing) {
+      if (!existing.finishes.some((finish) => finish.id === variant.id)) {
+        existing.finishes.push(variant);
+      }
+      existing.imageUrl ??= variant.imageUrl;
+      existing.imageTcgId ??= variant.imageTcgId;
+      existing.scryfallId ??= variant.scryfallId;
+      continue;
+    }
+    groups.set(key, {
+      key,
+      cardId: variant.cardId,
+      prefix: variant.prefix,
+      name: variant.name,
+      setName: variant.setName,
+      setCode: variant.setCode,
+      number: variant.number,
+      rarity: variant.rarity,
+      imageUrl: variant.imageUrl,
+      imageTcgId: variant.imageTcgId,
+      scryfallId: variant.scryfallId,
+      finishes: [variant],
+    });
+  }
+  return [...groups.values()];
+}
+
+export function finishLabel(prefix: GamePrefix, finish: string): string {
+  if (prefix === "MTG" && /^normal$/i.test(finish)) return "Non-Foil";
+  return finish;
+}
+
+export function cardImageSrc(
+  group: Pick<PrintingGroup, "prefix" | "name" | "setName" | "setCode" | "number" | "imageUrl" | "imageTcgId" | "scryfallId">,
+  large = false,
+): string {
+  const params = new URLSearchParams({
+    prefix: group.prefix,
+    name: group.name,
+    setName: group.setName,
+    setCode: group.setCode,
+    number: group.number,
+  });
+  if (group.imageTcgId) params.set("tcgplayerId", group.imageTcgId);
+  if (group.scryfallId) params.set("scryfallId", group.scryfallId);
+  if (group.imageUrl) params.set("imageUrl", group.imageUrl);
+  if (large) params.set("size", "large");
+  return `/api/card-image?${params.toString()}`;
+}

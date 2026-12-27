@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Barcode } from "@/components/Barcode";
+import { PrintingList } from "@/components/PrintingList";
+import { PrintingModal } from "@/components/PrintingModal";
 import {
   BUY_SCALE_LOCKED_ON,
   cashAgreementRequired,
@@ -16,6 +18,7 @@ import {
   TAMPER_CHECKLIST,
 } from "@/lib/buy-scale";
 import { barcodeFor, shopifyTitle, skuFor } from "@/lib/catalog-ids";
+import { groupPrintings, type PrintingGroup } from "@/lib/printings";
 import { formatMoney, roundMoney } from "@/lib/money";
 import type {
   BuyRecord,
@@ -73,6 +76,7 @@ export function CitadelApp() {
   const [searchHits, setSearchHits] = useState<CardVariant[] | null>(null);
   const [searchNote, setSearchNote] = useState("");
   const [searching, setSearching] = useState(false);
+  const [openPrinting, setOpenPrinting] = useState<PrintingGroup | null>(null);
 
   async function load() {
     const response = await fetch("/api/catalog");
@@ -144,51 +148,56 @@ export function CitadelApp() {
     return lines.filter((l) => l.variantId === variantId).reduce((sum, l) => sum + l.qty, 0);
   }
 
-  function addSingle(variant: CardVariant) {
+  function addSingle(
+    variant: CardVariant,
+    nextCondition: Condition = condition,
+    qty = 1,
+    hotlist = Boolean(variant.hotlist) || hotlistDefault,
+  ) {
     const inventory = data?.inventory[variant.id] ?? 0;
     const cap = copyCapForMarket(variant.market);
     const used = inventory + quoteQty(variant.id);
-    if (used >= cap) {
+    if (used + qty > cap) {
       setNotice(`Copy cap: ${variant.name} ${variant.finish} is already at ${cap}x.`);
       return;
     }
     const cash = priceSingle({
       prefix: variant.prefix,
       market: variant.market,
-      condition,
+      condition: nextCondition,
       payout: "cash",
-      hotlist: Boolean(variant.hotlist) || hotlistDefault,
+      hotlist,
       newSet: Boolean(variant.newSet),
       newSetPause,
     });
     const credit = priceSingle({
       prefix: variant.prefix,
       market: variant.market,
-      condition,
+      condition: nextCondition,
       payout: "credit",
-      hotlist: Boolean(variant.hotlist) || hotlistDefault,
+      hotlist,
       newSet: Boolean(variant.newSet),
       newSetPause,
     });
     const existing = lines.find(
-      (l) => l.kind === "single" && l.variantId === variant.id && l.condition === condition,
+      (l) => l.kind === "single" && l.variantId === variant.id && l.condition === nextCondition,
     );
     if (existing) {
-      setLines(lines.map((l) => (l.id === existing.id ? { ...l, qty: l.qty + 1, capUsed: used + 1 } : l)));
+      setLines(lines.map((l) => (l.id === existing.id ? { ...l, qty: l.qty + qty, capUsed: used + qty } : l)));
     } else {
       setLines([
         ...lines,
         {
-          id: `${variant.id}-${condition}-${Date.now()}`,
+          id: `${variant.id}-${nextCondition}-${Date.now()}`,
           kind: "single",
           variantId: variant.id,
           title: `${variant.name} · ${variant.setName} #${variant.number}`,
           prefix: variant.prefix,
           finish: variant.finish,
-          condition,
-          qty: 1,
+          condition: nextCondition,
+          qty,
           market: variant.market,
-          hotlist: Boolean(variant.hotlist) || hotlistDefault,
+          hotlist,
           newSet: Boolean(variant.newSet),
           cashEach: cash.offer,
           creditEach: credit.offer,
@@ -196,11 +205,12 @@ export function CitadelApp() {
           paused: cash.paused,
           ownerApproval: variant.market > 250,
           cap,
-          capUsed: used + 1,
+          capUsed: used + qty,
         },
       ]);
     }
     setNotice("");
+    setOpenPrinting(null);
   }
 
   function addSealed(sku: SealedSku) {
@@ -433,48 +443,7 @@ export function CitadelApp() {
                 <input type="checkbox" checked={newSetPause} onChange={togglePause} />
                 New Set Days 1–14: Pause instead of −10 pts
               </label>
-              <div>
-                {filtered.map((variant) => {
-                  const cap = copyCapForMarket(variant.market);
-                  const used = (data.inventory[variant.id] ?? 0) + quoteQty(variant.id);
-                  const offer = priceSingle({
-                    prefix: variant.prefix,
-                    market: variant.market,
-                    condition,
-                    payout,
-                    hotlist: Boolean(variant.hotlist) || hotlistDefault,
-                    newSet: Boolean(variant.newSet),
-                    newSetPause,
-                  });
-                  return (
-                    <div className="card-row" key={variant.id}>
-                      <div>
-                        <strong>
-                          {variant.prefix} · {variant.name}
-                        </strong>
-                        <div className="muted">
-                          {variant.setName} #{variant.number} · {variant.finish} · {formatMoney(variant.market)}
-                        </div>
-                        <div className="chip-row" style={{ marginTop: 6 }}>
-                          {variant.hotlist ? <span className="badge warn">Hotlist</span> : null}
-                          {variant.newSet ? <span className="badge">New set</span> : null}
-                          {variant.market > 250 ? <span className="badge bad">Owner approval</span> : null}
-                          <span className={`badge ${used >= cap ? "bad" : ""}`}>
-                            {used}/{cap} copies
-                          </span>
-                          {offer.bulk ? <span className="badge">Bulk bin</span> : null}
-                        </div>
-                      </div>
-                      <div style={{ textAlign: "right" }}>
-                        <div className="money">{offer.bulk ? "Bulk" : formatMoney(offer.offer)}</div>
-                        <button className="btn" style={{ marginTop: 8 }} disabled={used >= cap} onClick={() => addSingle(variant)}>
-                          Add
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              <PrintingList groups={groupPrintings(filtered)} onOpen={setOpenPrinting} />
             </section>
 
             <QuotePanel
@@ -750,6 +719,19 @@ export function CitadelApp() {
           </span>
           <span>{formatMoney(payoutTotal)}</span>
         </button>
+      ) : null}
+
+      {openPrinting ? (
+        <PrintingModal
+          group={openPrinting}
+          payout={payout}
+          inventory={data.inventory}
+          quoteQty={quoteQty}
+          newSetPause={newSetPause}
+          mode="counter"
+          onClose={() => setOpenPrinting(null)}
+          onAdd={(variant, nextCondition, qty, hotlist) => addSingle(variant, nextCondition, qty, hotlist)}
+        />
       ) : null}
     </div>
   );

@@ -70,6 +70,9 @@ export function CitadelApp() {
   const [labelCondition, setLabelCondition] = useState<Condition>("NM");
   const [shopifyPreview, setShopifyPreview] = useState<string>("");
   const [distributor, setDistributor] = useState<"Buylist" | "Trade-In">("Buylist");
+  const [searchHits, setSearchHits] = useState<CardVariant[] | null>(null);
+  const [searchNote, setSearchNote] = useState("");
+  const [searching, setSearching] = useState(false);
 
   async function load() {
     const response = await fetch("/api/catalog");
@@ -93,13 +96,40 @@ export function CitadelApp() {
 
   const variants = useMemo(() => data?.catalog.variants ?? [], [data]);
   const filtered = useMemo(() => {
+    if (query.trim().length >= 2 && searchHits) return searchHits;
     const q = query.trim().toLowerCase();
     return variants.filter((v) => {
       if (game !== "ALL" && v.prefix !== game) return false;
       if (!q) return true;
       return `${v.name} ${v.setName} ${v.number} ${v.finish} ${v.prefix}`.toLowerCase().includes(q);
     });
-  }, [variants, query, game]);
+  }, [variants, query, game, searchHits]);
+
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2) {
+      setSearchHits(null);
+      setSearchNote("");
+      setSearching(false);
+      return;
+    }
+    const handle = window.setTimeout(() => {
+      setSearching(true);
+      fetch(`/api/search?q=${encodeURIComponent(q)}&game=${encodeURIComponent(game)}`)
+        .then(async (response) => {
+          const json = (await response.json()) as { variants?: CardVariant[]; note?: string; error?: string };
+          if (!response.ok) throw new Error(json.error ?? "Search failed");
+          setSearchHits(json.variants ?? []);
+          setSearchNote(json.note ?? "");
+        })
+        .catch((err: unknown) => {
+          setSearchHits([]);
+          setSearchNote(err instanceof Error ? err.message : "Search failed");
+        })
+        .finally(() => setSearching(false));
+    }, 300);
+    return () => window.clearTimeout(handle);
+  }, [query, game]);
 
   const cashTotal = roundMoney(lines.reduce((sum, line) => sum + line.cashEach * line.qty, 0));
   const creditTotal = roundMoney(lines.reduce((sum, line) => sum + line.creditEach * line.qty, 0));
@@ -379,10 +409,15 @@ export function CitadelApp() {
               </div>
               <input
                 className="field"
-                placeholder="Search name, set, or number"
+                placeholder="Search JustTCG, e.g. Old Gnawbone"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
+              {searching ? <p className="muted">Searching JustTCG…</p> : null}
+              {searchNote ? <p className="muted">{searchNote}</p> : null}
+              {query.trim().length >= 2 && !searching && filtered.length === 0 ? (
+                <p className="warn-text">No cards matched “{query.trim()}”.</p>
+              ) : null}
               <div className="chip-row" style={{ margin: "10px 0" }}>
                 {CONDITIONS.map((c) => (
                   <button key={c} className={`chip ${condition === c ? "active" : ""}`} onClick={() => setCondition(c)}>
@@ -588,7 +623,7 @@ export function CitadelApp() {
               </button>
             </div>
             <div className="label-sheet">
-              {(labelVariant ? [labelVariant] : variants.slice(0, 8)).map((variant) => (
+              {(labelVariant ? [labelVariant] : filtered.slice(0, 8)).map((variant) => (
                 <div key={variant.id} className="dymo-label">
                   <div className="title">
                     {variant.name} [{variant.setCode} #{variant.number}]
@@ -601,7 +636,7 @@ export function CitadelApp() {
               ))}
             </div>
             <div className="no-print" style={{ marginTop: 16 }}>
-              {variants.slice(0, 24).map((variant) => (
+              {filtered.slice(0, 24).map((variant) => (
                 <button key={variant.id} className="chip" style={{ margin: 4 }} onClick={() => setLabelVariant(variant)}>
                   {variant.prefix} {variant.name} {variant.finish}
                 </button>
@@ -652,7 +687,7 @@ export function CitadelApp() {
                 </button>
               ))}
             </div>
-            {variants.slice(0, 12).map((variant) => (
+            {filtered.slice(0, 12).map((variant) => (
               <div className="card-row" key={variant.id}>
                 <div>
                   <strong>

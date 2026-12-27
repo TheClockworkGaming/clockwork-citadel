@@ -1,5 +1,5 @@
 import { cashAgreementRequired, copyCapForMarket, quoteNeedsOwnerApproval, SEALED_MAX_UNITS } from "@/lib/buy-scale";
-import { findVariant } from "@/lib/sample-catalog";
+import { resolveVariant } from "@/lib/justtcg";
 import { addInventory, addSealedInventory, getInventory, getSealedInventory, saveBuy } from "@/lib/store";
 import type { CustomerInfo, PayoutMode, QuoteLine } from "@/lib/types";
 
@@ -35,7 +35,7 @@ export async function POST(request: Request) {
       return Response.json({ error: "Each line needs a valid quantity." }, { status: 400 });
     }
     if (line.kind === "single" && line.variantId) {
-      const variant = findVariant(line.variantId);
+      const variant = await resolveVariant(line.variantId);
       if (!variant) return Response.json({ error: "Unknown card variant." }, { status: 400 });
       const cap = copyCapForMarket(variant.market);
       const used = (inventory[variant.id] ?? 0) + (quoteCounts[variant.id] ?? 0);

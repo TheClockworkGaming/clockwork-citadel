@@ -1,4 +1,4 @@
-import { findVariant } from "@/lib/sample-catalog";
+import { resolveVariant } from "@/lib/justtcg";
 import { publishLineToShopify } from "@/lib/shopify";
 import { CONDITIONS, type Condition } from "@/lib/types";
 
@@ -14,7 +14,7 @@ export async function POST(request: Request) {
     quantity?: number;
     distributor?: "Buylist" | "Trade-In";
   } | null;
-  const variant = body?.variantId ? findVariant(body.variantId) : undefined;
+  const variant = body?.variantId ? await resolveVariant(body.variantId) : undefined;
   if (!variant || !body?.condition || !CONDITIONS.includes(body.condition)) {
     return Response.json({ error: "Pick a catalog variant and condition." }, { status: 400 });
   }

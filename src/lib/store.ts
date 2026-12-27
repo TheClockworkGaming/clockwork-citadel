@@ -1,6 +1,6 @@
 import { sql } from "./db";
 import { SAMPLE_INVENTORY, SAMPLE_SEALED_INVENTORY } from "./sample-catalog";
-import type { BuyRecord, CustomerInfo, PayoutMode, QuoteLine } from "./types";
+import type { BuyRecord, CardVariant, CustomerInfo, PayoutMode, QuoteLine } from "./types";
 
 type InventoryRow = { variant_id: string; qty: number };
 type SealedRow = { sku: string; qty: number };
@@ -33,6 +33,23 @@ async function ensureSeeded(): Promise<void> {
   for (const [sku, qty] of Object.entries(SAMPLE_SEALED_INVENTORY)) {
     await sql("insert into sealed_inventory (sku, qty) values ($1, $2) on conflict (sku) do nothing", [sku, qty]);
   }
+}
+
+export async function saveLiveVariants(variants: CardVariant[]): Promise<void> {
+  for (const variant of variants) {
+    await sql(
+      `insert into live_variants (id, payload, updated_at) values ($1, $2::jsonb, now())
+       on conflict (id) do update set payload = excluded.payload, updated_at = now()`,
+      [variant.id, JSON.stringify(variant)],
+    );
+  }
+}
+
+export async function getLiveVariant(id: string): Promise<CardVariant | null> {
+  const rows = await sql<{ payload: CardVariant | string }>("select payload from live_variants where id = $1", [id]);
+  const payload = rows[0]?.payload;
+  if (!payload) return null;
+  return typeof payload === "string" ? (JSON.parse(payload) as CardVariant) : payload;
 }
 
 export async function getInventory(): Promise<Record<string, number>> {

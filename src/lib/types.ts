@@ -6,15 +6,7 @@ export type Condition = (typeof CONDITIONS)[number];
 
 export type PayoutMode = "cash" | "credit";
 
-export type Finish =
-  | "Normal"
-  | "Foil"
-  | "Holo"
-  | "Reverse Holo"
-  | "Alt Art"
-  | "Etched"
-  | "Enchanted"
-  | "Manga Rare";
+export type Finish = string;
 
 export type GameMeta = {
   prefix: GamePrefix;

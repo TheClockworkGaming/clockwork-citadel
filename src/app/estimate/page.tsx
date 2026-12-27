@@ -1,34 +1,62 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { priceSingle } from "@/lib/buy-scale";
 import { formatMoney, roundMoney } from "@/lib/money";
 import { SAMPLE_VARIANTS } from "@/lib/sample-catalog";
-import { CONDITIONS, GAME_PREFIXES, type Condition, type GamePrefix, type PayoutMode } from "@/lib/types";
+import {
+  CONDITIONS,
+  GAME_PREFIXES,
+  type CardVariant,
+  type Condition,
+  type GamePrefix,
+  type PayoutMode,
+} from "@/lib/types";
 
 export default function EstimatePage() {
   const [game, setGame] = useState<GamePrefix | "ALL">("ALL");
   const [query, setQuery] = useState("");
   const [condition, setCondition] = useState<Condition>("NM");
   const [payout, setPayout] = useState<PayoutMode>("credit");
-  const [picked, setPicked] = useState<string[]>([]);
+  const [picked, setPicked] = useState<CardVariant[]>([]);
+  const [hits, setHits] = useState<CardVariant[] | null>(null);
+  const [note, setNote] = useState("");
 
   const filtered = useMemo(() => {
+    if (query.trim().length >= 2 && hits) return hits;
     const q = query.trim().toLowerCase();
     return SAMPLE_VARIANTS.filter((v) => {
       if (game !== "ALL" && v.prefix !== game) return false;
       if (!q) return true;
       return `${v.name} ${v.setName} ${v.finish}`.toLowerCase().includes(q);
     });
-  }, [game, query]);
+  }, [game, query, hits]);
 
-  const lines = picked
-    .map((id) => SAMPLE_VARIANTS.find((v) => v.id === id))
-    .filter((v): v is (typeof SAMPLE_VARIANTS)[number] => Boolean(v));
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2) {
+      setHits(null);
+      setNote("");
+      return;
+    }
+    const handle = window.setTimeout(() => {
+      fetch(`/api/search?q=${encodeURIComponent(q)}&game=${encodeURIComponent(game)}`)
+        .then((response) => response.json())
+        .then((json: { variants?: CardVariant[]; note?: string }) => {
+          setHits(json.variants ?? []);
+          setNote(json.note ?? "");
+        })
+        .catch(() => {
+          setHits([]);
+          setNote("Search failed.");
+        });
+    }, 300);
+    return () => window.clearTimeout(handle);
+  }, [query, game]);
 
   const total = roundMoney(
-    lines.reduce((sum, variant) => {
+    picked.reduce((sum, variant) => {
       const offer = priceSingle({
         prefix: variant.prefix,
         market: variant.market,
@@ -54,9 +82,8 @@ export default function EstimatePage() {
         <section className="panel">
           <h1 style={{ marginTop: 0 }}>See a sample cash or credit estimate</h1>
           <p className="muted">
-            This simulator uses sample market prices for Magic, Pokemon, One Piece, Riftbound, and Lorcana. Real quotes
-            are verified in-store at Clockwork Gaming, 357 Canton Road, Cumming, GA. Condition, authenticity, and copy
-            caps are confirmed at the counter.
+            Search Magic, Pokemon, One Piece, Riftbound, and Lorcana. Real quotes are verified in-store at Clockwork
+            Gaming, 357 Canton Road, Cumming, GA. Condition, authenticity, and copy caps are confirmed at the counter.
           </p>
           <div className="chip-row">
             <button className={`chip ${game === "ALL" ? "active" : ""}`} onClick={() => setGame("ALL")}>
@@ -71,10 +98,11 @@ export default function EstimatePage() {
           <input
             className="field"
             style={{ marginTop: 10 }}
-            placeholder="Search the sample catalog"
+            placeholder="Search a card name, e.g. Old Gnawbone"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
+          {note ? <p className="muted">{note}</p> : null}
           <div className="chip-row" style={{ marginTop: 10 }}>
             {CONDITIONS.map((c) => (
               <button key={c} className={`chip ${condition === c ? "active" : ""}`} onClick={() => setCondition(c)}>
@@ -93,15 +121,13 @@ export default function EstimatePage() {
         <section className="panel estimate-dock" style={{ marginTop: 14 }}>
           <div className="quote-total">
             <span>
-              Sample {payout === "cash" ? "cash" : "store credit"} estimate · {lines.length} card
-              {lines.length === 1 ? "" : "s"}
+              Sample {payout === "cash" ? "cash" : "store credit"} estimate · {picked.length} card
+              {picked.length === 1 ? "" : "s"}
             </span>
             <span className="money">{formatMoney(total)}</span>
           </div>
-          {lines.length ? (
-            <p className="muted">
-              {lines.map((variant) => `${variant.name} (${variant.finish})`).join(" · ")}
-            </p>
+          {picked.length ? (
+            <p className="muted">{picked.map((variant) => `${variant.name} (${variant.finish})`).join(" · ")}</p>
           ) : (
             <p className="muted">Add cards below to build a sample estimate.</p>
           )}
@@ -112,6 +138,9 @@ export default function EstimatePage() {
         </section>
 
         <section className="panel" style={{ marginTop: 14 }}>
+          {query.trim().length >= 2 && filtered.length === 0 ? (
+            <p className="warn-text">No cards matched “{query.trim()}”.</p>
+          ) : null}
           {filtered.map((variant) => {
             const offer = priceSingle({
               prefix: variant.prefix,
@@ -119,7 +148,7 @@ export default function EstimatePage() {
               condition,
               payout,
             });
-            const selected = picked.includes(variant.id);
+            const selected = picked.some((item) => item.id === variant.id);
             return (
               <div className="card-row" key={variant.id}>
                 <div>
@@ -136,7 +165,7 @@ export default function EstimatePage() {
                     className="btn secondary"
                     style={{ marginTop: 8 }}
                     onClick={() =>
-                      setPicked(selected ? picked.filter((id) => id !== variant.id) : [...picked, variant.id])
+                      setPicked(selected ? picked.filter((item) => item.id !== variant.id) : [...picked, variant])
                     }
                   >
                     {selected ? "Remove" : "Add"}
@@ -147,7 +176,7 @@ export default function EstimatePage() {
           })}
         </section>
       </main>
-      {lines.length ? (
+      {picked.length ? (
         <div className="estimate-fixed">
           <div className="chip-row">
             <button className={`chip ${payout === "cash" ? "active" : ""}`} onClick={() => setPayout("cash")}>
@@ -159,7 +188,7 @@ export default function EstimatePage() {
           </div>
           <div className="quote-total" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>
             <span>
-              {lines.length} card{lines.length === 1 ? "" : "s"} · {payout === "cash" ? "Cash" : "Credit"}
+              {picked.length} card{picked.length === 1 ? "" : "s"} · {payout === "cash" ? "Cash" : "Credit"}
             </span>
             <span className="money">{formatMoney(total)}</span>
           </div>

@@ -9,6 +9,7 @@ import {
 } from "../src/lib/buy-scale";
 import { barcodeFor, shopifyTitle, skuFor } from "../src/lib/catalog-ids";
 import { SAMPLE_CARDS, SAMPLE_VARIANTS } from "../src/lib/sample-catalog";
+import { mapJustTcgCards } from "../src/lib/justtcg";
 import { GAME_PREFIXES } from "../src/lib/types";
 
 describe("locked buy scale DA", () => {
@@ -115,5 +116,28 @@ describe("catalog and Shopify SOP", () => {
     expect(shopifyTitle("LOR", "Elsa, Snow Queen", "The First Chapter", "041", "Foil", "LP")).toBe(
       "LOR - Elsa, Snow Queen [The First Chapter #041] (Foil, LP)",
     );
+  });
+
+  it("maps a JustTCG Old Gnawbone payload into counter variants", () => {
+    const variants = mapJustTcgCards([
+      {
+        id: "magic-adventures-in-the-forgotten-realms-old-gnawbone",
+        name: "Old Gnawbone",
+        game: "Magic: The Gathering",
+        set: "adventures-in-the-forgotten-realms-magic-the-gathering",
+        set_name: "Adventures in the Forgotten Realms",
+        number: "197",
+        rarity: "Mythic",
+        tcgplayerId: "242570",
+        variants: [
+          { condition: "Near Mint", printing: "Normal", price: 18.4 },
+          { condition: "Near Mint", printing: "Foil", price: 27.1 },
+        ],
+      },
+    ]);
+    expect(variants).toHaveLength(2);
+    expect(variants[0]?.name).toBe("Old Gnawbone");
+    expect(variants[0]?.prefix).toBe("MTG");
+    expect(variants.some((variant) => variant.finish === "Foil" && variant.market === 27.1)).toBe(true);
   });
 });

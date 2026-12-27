@@ -1,0 +1,119 @@
+import { describe, expect, it } from "vitest";
+import {
+  cashAgreementRequired,
+  copyCapForMarket,
+  priceSealed,
+  priceSingle,
+  priceSlab,
+  quoteNeedsOwnerApproval,
+} from "../src/lib/buy-scale";
+import { barcodeFor, shopifyTitle, skuFor } from "../src/lib/catalog-ids";
+import { SAMPLE_CARDS, SAMPLE_VARIANTS } from "../src/lib/sample-catalog";
+import { GAME_PREFIXES } from "../src/lib/types";
+
+describe("locked buy scale DA", () => {
+  it("sends under $1 to bulk", () => {
+    const offer = priceSingle({ prefix: "MTG", market: 0.5, condition: "NM", payout: "cash" });
+    expect(offer.bulk).toBe(true);
+    expect(offer.offer).toBe(0);
+  });
+
+  it("prices each cash and credit band", () => {
+    expect(priceSingle({ prefix: "MTG", market: 1.5, condition: "NM", payout: "cash" }).offer).toBe(0.53);
+    expect(priceSingle({ prefix: "MTG", market: 1.5, condition: "NM", payout: "credit" }).offer).toBe(0.6);
+    expect(priceSingle({ prefix: "MTG", market: 4, condition: "NM", payout: "cash" }).offer).toBe(1.6);
+    expect(priceSingle({ prefix: "MTG", market: 8, condition: "NM", payout: "credit" }).offer).toBe(4);
+    expect(priceSingle({ prefix: "MTG", market: 20, condition: "NM", payout: "cash" }).offer).toBe(10);
+    expect(priceSingle({ prefix: "MTG", market: 50, condition: "NM", payout: "credit" }).offer).toBe(32.5);
+    expect(priceSingle({ prefix: "MTG", market: 150, condition: "NM", payout: "cash" }).offer).toBe(90);
+    expect(priceSingle({ prefix: "MTG", market: 250, condition: "NM", payout: "credit" }).offer).toBe(187.5);
+    expect(priceSingle({ prefix: "MTG", market: 350, condition: "NM", payout: "cash" }).offer).toBe(245);
+  });
+
+  it("applies Pokemon and default condition multipliers", () => {
+    expect(priceSingle({ prefix: "MTG", market: 10, condition: "LP", payout: "cash" }).offer).toBe(4);
+    expect(priceSingle({ prefix: "PKMN", market: 10, condition: "LP", payout: "cash" }).offer).toBe(3.25);
+    expect(priceSingle({ prefix: "OP", market: 10, condition: "HP", payout: "cash" }).offer).toBe(2.25);
+  });
+
+  it("adds hotlist points and subtracts new-set points without raising caps", () => {
+    const hot = priceSingle({ prefix: "MTG", market: 20, condition: "NM", payout: "cash", hotlist: true });
+    expect(hot.percent).toBe(0.55);
+    expect(hot.cap).toBe(2);
+    const neu = priceSingle({ prefix: "MTG", market: 20, condition: "NM", payout: "cash", newSet: true });
+    expect(neu.percent).toBe(0.4);
+    const paused = priceSingle({
+      prefix: "MTG",
+      market: 20,
+      condition: "NM",
+      payout: "cash",
+      newSet: true,
+      newSetPause: true,
+    });
+    expect(paused.paused).toBe(true);
+    expect(paused.offer).toBe(0);
+  });
+
+  it("enforces copy caps and owner approval", () => {
+    expect(copyCapForMarket(19.99)).toBe(4);
+    expect(copyCapForMarket(20)).toBe(2);
+    expect(quoteNeedsOwnerApproval([251], 10)).toBe(true);
+    expect(quoteNeedsOwnerApproval([10], 251)).toBe(true);
+    expect(quoteNeedsOwnerApproval([10], 40)).toBe(false);
+  });
+
+  it("requires a cash agreement over $200 only", () => {
+    expect(cashAgreementRequired("cash", 200.01)).toBe(true);
+    expect(cashAgreementRequired("cash", 200)).toBe(false);
+    expect(cashAgreementRequired("credit", 500)).toBe(false);
+  });
+});
+
+describe("sealed and slabs", () => {
+  it("caps in-print cash at distributor cost", () => {
+    const offer = priceSealed({
+      market: 100,
+      distributorCost: 40,
+      status: "in-print",
+      payout: "cash",
+    });
+    expect(offer.rawOffer).toBe(50);
+    expect(offer.offer).toBe(40);
+    expect(offer.ceilingApplied).toBe(true);
+  });
+
+  it("pays out-of-print sealed at 60/70", () => {
+    expect(priceSealed({ market: 100, distributorCost: 0, status: "out-of-print", payout: "cash" }).offer).toBe(60);
+    expect(priceSealed({ market: 100, distributorCost: 0, status: "out-of-print", payout: "credit" }).offer).toBe(70);
+  });
+
+  it("prices accepted slabs and auto-passes the rest", () => {
+    expect(priceSlab({ company: "PSA", grade: 10, vintageWotc: false, comp: 100, payout: "cash" }).offer).toBe(65);
+    expect(priceSlab({ company: "BGS", grade: 9.5, vintageWotc: false, comp: 100, payout: "credit" }).offer).toBe(75);
+    expect(priceSlab({ company: "CGC", grade: 10, pristine: true, vintageWotc: false, comp: 100, payout: "cash" }).offer).toBe(65);
+    expect(priceSlab({ company: "PSA", grade: 9, vintageWotc: false, comp: 100, payout: "cash" }).offer).toBe(55);
+    expect(priceSlab({ company: "PSA", grade: 8, vintageWotc: true, comp: 100, payout: "cash" }).offer).toBe(50);
+    expect(priceSlab({ company: "PSA", grade: 8, vintageWotc: false, comp: 100, payout: "cash" }).accepted).toBe(false);
+    expect(priceSlab({ company: "PSA", grade: 10, vintageWotc: false, comp: 40, payout: "cash" }).accepted).toBe(false);
+  });
+});
+
+describe("catalog and Shopify SOP", () => {
+  it("covers all five games and price tiers", () => {
+    for (const prefix of GAME_PREFIXES) {
+      expect(SAMPLE_CARDS.some((c) => c.prefix === prefix)).toBe(true);
+    }
+    expect(SAMPLE_VARIANTS.some((v) => v.market < 1)).toBe(true);
+    expect(SAMPLE_VARIANTS.some((v) => v.market >= 350)).toBe(true);
+    expect(SAMPLE_VARIANTS.some((v) => v.finish === "Reverse Holo")).toBe(true);
+    expect(SAMPLE_VARIANTS.some((v) => v.finish === "Alt Art")).toBe(true);
+  });
+
+  it("builds SKU, barcode, and Shopify titles", () => {
+    expect(skuFor("PKMN", "520199", "Alt Art", "NM")).toBe("PKMN-520199-ALTART-NM");
+    expect(barcodeFor("MTG", "580212", "Foil")).toBe("CW-MTG-580212-FOIL");
+    expect(shopifyTitle("LOR", "Elsa, Snow Queen", "The First Chapter", "041", "Foil", "LP")).toBe(
+      "LOR - Elsa, Snow Queen [The First Chapter #041] (Foil, LP)",
+    );
+  });
+});

@@ -1,0 +1,818 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import { Barcode } from "@/components/Barcode";
+import {
+  BUY_SCALE_LOCKED_ON,
+  cashAgreementRequired,
+  copyCapForMarket,
+  priceSealed,
+  priceSingle,
+  priceSlab,
+  quoteNeedsOwnerApproval,
+  SEALED_MAX_UNITS,
+  SINGLES_SCALE,
+  TAMPER_CHECKLIST,
+} from "@/lib/buy-scale";
+import { barcodeFor, shopifyTitle, skuFor } from "@/lib/catalog-ids";
+import { formatMoney, roundMoney } from "@/lib/money";
+import type {
+  BuyRecord,
+  CardVariant,
+  Condition,
+  CustomerInfo,
+  GamePrefix,
+  PayoutMode,
+  QuoteLine,
+  SealedSku,
+  SlabRecord,
+} from "@/lib/types";
+import { CONDITIONS, GAME_PREFIXES, GAMES } from "@/lib/types";
+
+type Tab = "counter" | "sealed" | "slabs" | "labels" | "ledger" | "shopify";
+
+type CatalogResponse = {
+  catalog: {
+    mode: "sample" | "justtcg";
+    note: string;
+    variants: CardVariant[];
+    refreshedAt: string | null;
+  };
+  inventory: Record<string, number>;
+  sealedInventory: Record<string, number>;
+  sealed: SealedSku[];
+  slabs: SlabRecord[];
+  newSetPause: boolean;
+  shopifyMode: "demo" | "live";
+  justtcgConfigured: boolean;
+};
+
+const emptyCustomer: CustomerInfo = { name: "", phone: "", email: "", under18: false };
+
+export function CitadelApp() {
+  const [tab, setTab] = useState<Tab>("counter");
+  const [data, setData] = useState<CatalogResponse | null>(null);
+  const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const [game, setGame] = useState<GamePrefix | "ALL">("ALL");
+  const [payout, setPayout] = useState<PayoutMode>("cash");
+  const [condition, setCondition] = useState<Condition>("NM");
+  const [lines, setLines] = useState<QuoteLine[]>([]);
+  const [customer, setCustomer] = useState<CustomerInfo>(emptyCustomer);
+  const [hotlistDefault, setHotlistDefault] = useState(false);
+  const [newSetPause, setNewSetPause] = useState(false);
+  const [ledger, setLedger] = useState<BuyRecord[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [tamper, setTamper] = useState<boolean[]>(TAMPER_CHECKLIST.map(() => false));
+  const [labelVariant, setLabelVariant] = useState<CardVariant | null>(null);
+  const [labelCondition, setLabelCondition] = useState<Condition>("NM");
+  const [shopifyPreview, setShopifyPreview] = useState<string>("");
+  const [distributor, setDistributor] = useState<"Buylist" | "Trade-In">("Buylist");
+
+  async function load() {
+    const response = await fetch("/api/catalog");
+    if (!response.ok) throw new Error("Could not load the catalog.");
+    const json = (await response.json()) as CatalogResponse;
+    setData(json);
+    setNewSetPause(json.newSetPause);
+  }
+
+  useEffect(() => {
+    load().catch((err: unknown) => setError(err instanceof Error ? err.message : "Load failed"));
+  }, []);
+
+  useEffect(() => {
+    if (tab !== "ledger") return;
+    fetch("/api/ledger")
+      .then((r) => r.json())
+      .then((json: { buys: BuyRecord[] }) => setLedger(json.buys ?? []))
+      .catch(() => setLedger([]));
+  }, [tab]);
+
+  const variants = useMemo(() => data?.catalog.variants ?? [], [data]);
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return variants.filter((v) => {
+      if (game !== "ALL" && v.prefix !== game) return false;
+      if (!q) return true;
+      return `${v.name} ${v.setName} ${v.number} ${v.finish} ${v.prefix}`.toLowerCase().includes(q);
+    });
+  }, [variants, query, game]);
+
+  const cashTotal = roundMoney(lines.reduce((sum, line) => sum + line.cashEach * line.qty, 0));
+  const creditTotal = roundMoney(lines.reduce((sum, line) => sum + line.creditEach * line.qty, 0));
+  const payoutTotal = payout === "cash" ? cashTotal : creditTotal;
+  const ownerApproval = quoteNeedsOwnerApproval(
+    lines.map((line) => line.market),
+    payoutTotal,
+  );
+  const agreementRequired = cashAgreementRequired(payout, cashTotal);
+
+  function quoteQty(variantId: string): number {
+    return lines.filter((l) => l.variantId === variantId).reduce((sum, l) => sum + l.qty, 0);
+  }
+
+  function addSingle(variant: CardVariant) {
+    const inventory = data?.inventory[variant.id] ?? 0;
+    const cap = copyCapForMarket(variant.market);
+    const used = inventory + quoteQty(variant.id);
+    if (used >= cap) {
+      setNotice(`Copy cap: ${variant.name} ${variant.finish} is already at ${cap}x.`);
+      return;
+    }
+    const cash = priceSingle({
+      prefix: variant.prefix,
+      market: variant.market,
+      condition,
+      payout: "cash",
+      hotlist: Boolean(variant.hotlist) || hotlistDefault,
+      newSet: Boolean(variant.newSet),
+      newSetPause,
+    });
+    const credit = priceSingle({
+      prefix: variant.prefix,
+      market: variant.market,
+      condition,
+      payout: "credit",
+      hotlist: Boolean(variant.hotlist) || hotlistDefault,
+      newSet: Boolean(variant.newSet),
+      newSetPause,
+    });
+    const existing = lines.find(
+      (l) => l.kind === "single" && l.variantId === variant.id && l.condition === condition,
+    );
+    if (existing) {
+      setLines(lines.map((l) => (l.id === existing.id ? { ...l, qty: l.qty + 1, capUsed: used + 1 } : l)));
+    } else {
+      setLines([
+        ...lines,
+        {
+          id: `${variant.id}-${condition}-${Date.now()}`,
+          kind: "single",
+          variantId: variant.id,
+          title: `${variant.name} · ${variant.setName} #${variant.number}`,
+          prefix: variant.prefix,
+          finish: variant.finish,
+          condition,
+          qty: 1,
+          market: variant.market,
+          hotlist: Boolean(variant.hotlist) || hotlistDefault,
+          newSet: Boolean(variant.newSet),
+          cashEach: cash.offer,
+          creditEach: credit.offer,
+          bulk: cash.bulk,
+          paused: cash.paused,
+          ownerApproval: variant.market > 250,
+          cap,
+          capUsed: used + 1,
+        },
+      ]);
+    }
+    setNotice("");
+  }
+
+  function addSealed(sku: SealedSku) {
+    if (tamper.some((ok) => !ok)) {
+      setNotice("Complete the 5-point tamper checklist before adding sealed product.");
+      return;
+    }
+    const used = (data?.sealedInventory[sku.sku] ?? 0) + lines.filter((l) => l.sku === sku.sku).reduce((s, l) => s + l.qty, 0);
+    if (used >= SEALED_MAX_UNITS) {
+      setNotice(`Sealed cap: max ${SEALED_MAX_UNITS} units of ${sku.name}.`);
+      return;
+    }
+    const cash = priceSealed({ ...sku, payout: "cash" });
+    const credit = priceSealed({ ...sku, payout: "credit" });
+    setLines([
+      ...lines,
+      {
+        id: `${sku.sku}-${Date.now()}`,
+        kind: "sealed",
+        sku: sku.sku,
+        title: sku.name,
+        prefix: sku.prefix,
+        qty: 1,
+        market: sku.market,
+        hotlist: false,
+        newSet: false,
+        cashEach: cash.offer,
+        creditEach: credit.offer,
+        bulk: false,
+        paused: false,
+        ownerApproval: cash.ownerApproval,
+        cap: SEALED_MAX_UNITS,
+        capUsed: used + 1,
+        notes: cash.ceilingApplied ? "Cash offer capped at distributor cost." : sku.status,
+      },
+    ]);
+    setNotice("");
+  }
+
+  function addSlab(slab: SlabRecord) {
+    const cash = priceSlab({ ...slab, payout: "cash" });
+    const credit = priceSlab({ ...slab, payout: "credit" });
+    if (!cash.accepted) {
+      setNotice(cash.reason);
+      return;
+    }
+    setLines([
+      ...lines,
+      {
+        id: `${slab.id}-${Date.now()}`,
+        kind: "slab",
+        slabId: slab.id,
+        title: `${slab.company} ${slab.grade}${slab.pristine ? " Pristine" : ""} ${slab.name}`,
+        prefix: "PKMN",
+        qty: 1,
+        market: slab.comp,
+        hotlist: false,
+        newSet: false,
+        cashEach: cash.offer,
+        creditEach: credit.offer,
+        bulk: false,
+        paused: false,
+        ownerApproval: cash.ownerApproval,
+        cap: 1,
+        capUsed: 1,
+        notes: cash.reason,
+      },
+    ]);
+    setNotice("");
+  }
+
+  async function completeBuy() {
+    if (!lines.length) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      const response = await fetch("/api/buys", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ payoutMode: payout, customer, lines }),
+      });
+      const json = (await response.json()) as { buy?: BuyRecord; error?: string };
+      if (!response.ok || !json.buy) throw new Error(json.error ?? "Could not complete the buy.");
+      setLines([]);
+      setCustomer(emptyCustomer);
+      await load();
+      if (json.buy.agreementRequired) {
+        window.location.href = `/agreement/${json.buy.id}`;
+        return;
+      }
+      setNotice(`Buy ${json.buy.id} saved to the ledger.`);
+      setTab("ledger");
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Buy failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function togglePause() {
+    const next = !newSetPause;
+    const response = await fetch("/api/settings", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ newSetPause: next }),
+    });
+    if (response.ok) setNewSetPause(next);
+  }
+
+  async function previewShopify(variant: CardVariant) {
+    const cash = priceSingle({
+      prefix: variant.prefix,
+      market: variant.market,
+      condition: labelCondition,
+      payout: "cash",
+    });
+    const response = await fetch("/api/shopify/preview", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        variantId: variant.id,
+        condition: labelCondition,
+        retailPrice: variant.market,
+        cost: cash.offer,
+        quantity: 1,
+        distributor,
+      }),
+    });
+    const json = await response.json();
+    setShopifyPreview(JSON.stringify(json.preview ?? json, null, 2));
+    setLabelVariant(variant);
+  }
+
+  if (error) {
+    return (
+      <main className="citadel-main">
+        <p className="bad-text">{error}</p>
+      </main>
+    );
+  }
+
+  if (!data) {
+    return (
+      <main className="citadel-main">
+        <p className="muted">Opening the Citadel…</p>
+      </main>
+    );
+  }
+
+  return (
+    <div className="citadel-shell">
+      <header className="citadel-top">
+        <div className="brand-mark">
+          <strong>Clockwork Gaming</strong>
+          <span>The Clockwork Citadel</span>
+        </div>
+        <div className="chip-row">
+          <span className={`badge ${data.catalog.mode === "justtcg" ? "live" : "warn"}`}>
+            {data.catalog.mode === "justtcg" ? "JustTCG live" : "Sample / Demo"}
+          </span>
+          <span className={`badge ${data.shopifyMode === "live" ? "live" : "warn"}`}>
+            Shopify {data.shopifyMode === "live" ? "live" : "preview"}
+          </span>
+        </div>
+      </header>
+
+      <nav className="nav-bar no-print" aria-label="Citadel sections">
+        {(
+          [
+            ["counter", "Counter"],
+            ["sealed", "Sealed"],
+            ["slabs", "Slabs"],
+            ["labels", "Labels"],
+            ["ledger", "Ledger"],
+            ["shopify", "Shopify"],
+          ] as Array<[Tab, string]>
+        ).map(([id, label]) => (
+          <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      <main className="citadel-main">
+        <p className="muted" style={{ marginTop: 0 }}>
+          {data.catalog.note} Buy scale locked {BUY_SCALE_LOCKED_ON}. 357 Canton Road, Cumming, GA 30040.
+        </p>
+        {notice ? <p className="warn-text">{notice}</p> : null}
+
+        {tab === "counter" ? (
+          <div className="grid-2">
+            <section className="panel">
+              <div className="chip-row" style={{ marginBottom: 10 }}>
+                <button className={`chip ${game === "ALL" ? "active" : ""}`} onClick={() => setGame("ALL")}>
+                  All games
+                </button>
+                {GAME_PREFIXES.map((prefix) => (
+                  <button
+                    key={prefix}
+                    className={`chip ${game === prefix ? "active" : ""}`}
+                    onClick={() => setGame(prefix)}
+                  >
+                    {prefix}
+                  </button>
+                ))}
+              </div>
+              <input
+                className="field"
+                placeholder="Search name, set, or number"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <div className="chip-row" style={{ margin: "10px 0" }}>
+                {CONDITIONS.map((c) => (
+                  <button key={c} className={`chip ${condition === c ? "active" : ""}`} onClick={() => setCondition(c)}>
+                    {c}
+                  </button>
+                ))}
+              </div>
+              <label className="muted" style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
+                <input type="checkbox" checked={hotlistDefault} onChange={(e) => setHotlistDefault(e.target.checked)} />
+                Hotlist +5 pts (never raises copy cap)
+              </label>
+              <label className="muted" style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
+                <input type="checkbox" checked={newSetPause} onChange={togglePause} />
+                New Set Days 1–14: Pause instead of −10 pts
+              </label>
+              <div>
+                {filtered.map((variant) => {
+                  const cap = copyCapForMarket(variant.market);
+                  const used = (data.inventory[variant.id] ?? 0) + quoteQty(variant.id);
+                  const offer = priceSingle({
+                    prefix: variant.prefix,
+                    market: variant.market,
+                    condition,
+                    payout,
+                    hotlist: Boolean(variant.hotlist) || hotlistDefault,
+                    newSet: Boolean(variant.newSet),
+                    newSetPause,
+                  });
+                  return (
+                    <div className="card-row" key={variant.id}>
+                      <div>
+                        <strong>
+                          {variant.prefix} · {variant.name}
+                        </strong>
+                        <div className="muted">
+                          {variant.setName} #{variant.number} · {variant.finish} · {formatMoney(variant.market)}
+                        </div>
+                        <div className="chip-row" style={{ marginTop: 6 }}>
+                          {variant.hotlist ? <span className="badge warn">Hotlist</span> : null}
+                          {variant.newSet ? <span className="badge">New set</span> : null}
+                          {variant.market > 250 ? <span className="badge bad">Owner approval</span> : null}
+                          <span className={`badge ${used >= cap ? "bad" : ""}`}>
+                            {used}/{cap} copies
+                          </span>
+                          {offer.bulk ? <span className="badge">Bulk bin</span> : null}
+                        </div>
+                      </div>
+                      <div style={{ textAlign: "right" }}>
+                        <div className="money">{offer.bulk ? "Bulk" : formatMoney(offer.offer)}</div>
+                        <button className="btn" style={{ marginTop: 8 }} disabled={used >= cap} onClick={() => addSingle(variant)}>
+                          Add
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            <QuotePanel
+              payout={payout}
+              setPayout={setPayout}
+              lines={lines}
+              setLines={setLines}
+              cashTotal={cashTotal}
+              creditTotal={creditTotal}
+              payoutTotal={payoutTotal}
+              ownerApproval={ownerApproval}
+              agreementRequired={agreementRequired}
+              customer={customer}
+              setCustomer={setCustomer}
+              busy={busy}
+              onComplete={completeBuy}
+            />
+          </div>
+        ) : null}
+
+        {tab === "sealed" ? (
+          <div className="grid-2">
+            <section className="panel">
+              <h2 style={{ marginTop: 0 }}>Sealed intake</h2>
+              <p className="muted">In-print 50/60 · Out-of-print 60/70 · max 2 units per SKU · cash ceiling at distributor cost.</p>
+              <div className="panel" style={{ marginBottom: 12 }}>
+                <strong>5-point tamper checklist</strong>
+                {TAMPER_CHECKLIST.map((item, i) => (
+                  <label key={item} style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                    <input
+                      type="checkbox"
+                      checked={tamper[i]}
+                      onChange={(e) => setTamper(tamper.map((v, idx) => (idx === i ? e.target.checked : v)))}
+                    />
+                    {item}
+                  </label>
+                ))}
+              </div>
+              {data.sealed.map((sku) => {
+                const cash = priceSealed({ ...sku, payout: "cash" });
+                const credit = priceSealed({ ...sku, payout: "credit" });
+                const used = data.sealedInventory[sku.sku] ?? 0;
+                return (
+                  <div className="card-row" key={sku.sku}>
+                    <div>
+                      <strong>{sku.name}</strong>
+                      <div className="muted">
+                        {sku.status} · market {formatMoney(sku.market)}
+                        {sku.distributorCost ? ` · distro ${formatMoney(sku.distributorCost)}` : ""}
+                      </div>
+                      <div className="chip-row" style={{ marginTop: 6 }}>
+                        <span className={`badge ${used >= 2 ? "bad" : ""}`}>{used}/2 units</span>
+                        {cash.ceilingApplied ? <span className="badge warn">Cash ceiling</span> : null}
+                        {sku.market > 250 ? <span className="badge bad">Owner approval</span> : null}
+                      </div>
+                    </div>
+                    <div style={{ textAlign: "right" }}>
+                      <div className="money">{formatMoney(payout === "cash" ? cash.offer : credit.offer)}</div>
+                      <button className="btn" style={{ marginTop: 8 }} onClick={() => addSealed(sku)}>
+                        Add
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </section>
+            <QuotePanel
+              payout={payout}
+              setPayout={setPayout}
+              lines={lines}
+              setLines={setLines}
+              cashTotal={cashTotal}
+              creditTotal={creditTotal}
+              payoutTotal={payoutTotal}
+              ownerApproval={ownerApproval}
+              agreementRequired={agreementRequired}
+              customer={customer}
+              setCustomer={setCustomer}
+              busy={busy}
+              onComplete={completeBuy}
+            />
+          </div>
+        ) : null}
+
+        {tab === "slabs" ? (
+          <div className="grid-2">
+            <section className="panel">
+              <h2 style={{ marginTop: 0 }}>Pokémon slabs</h2>
+              <p className="muted">Buys start at $50 comps. Modern ≤8 and any slab under $50 auto-pass.</p>
+              {data.slabs.map((slab) => {
+                const cash = priceSlab({ ...slab, payout: "cash" });
+                const credit = priceSlab({ ...slab, payout: "credit" });
+                return (
+                  <div className="card-row" key={slab.id}>
+                    <div>
+                      <strong>
+                        {slab.company} {slab.grade}
+                        {slab.pristine ? " Pristine" : ""} · {slab.name}
+                      </strong>
+                      <div className="muted">
+                        {slab.setName} #{slab.number} · comp {formatMoney(slab.comp)}
+                        {slab.vintageWotc ? " · Vintage WotC" : " · Modern"}
+                      </div>
+                      <div className="muted">{cash.reason}</div>
+                    </div>
+                    <div style={{ textAlign: "right" }}>
+                      <div className="money">{cash.accepted ? formatMoney(payout === "cash" ? cash.offer : credit.offer) : "Pass"}</div>
+                      <button className="btn" style={{ marginTop: 8 }} disabled={!cash.accepted} onClick={() => addSlab(slab)}>
+                        Add
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </section>
+            <QuotePanel
+              payout={payout}
+              setPayout={setPayout}
+              lines={lines}
+              setLines={setLines}
+              cashTotal={cashTotal}
+              creditTotal={creditTotal}
+              payoutTotal={payoutTotal}
+              ownerApproval={ownerApproval}
+              agreementRequired={agreementRequired}
+              customer={customer}
+              setCustomer={setCustomer}
+              busy={busy}
+              onComplete={completeBuy}
+            />
+          </div>
+        ) : null}
+
+        {tab === "labels" ? (
+          <section className="panel">
+            <h2 style={{ marginTop: 0 }}>DYMO LabelWriter 550 · 2″ × 1″</h2>
+            <p className="muted">Code 128 barcodes prefixed CW-, unique per variant.</p>
+            <div className="chip-row" style={{ marginBottom: 12 }}>
+              {CONDITIONS.map((c) => (
+                <button key={c} className={`chip ${labelCondition === c ? "active" : ""}`} onClick={() => setLabelCondition(c)}>
+                  {c}
+                </button>
+              ))}
+              <button className="btn secondary no-print" onClick={() => window.print()}>
+                Print labels
+              </button>
+            </div>
+            <div className="label-sheet">
+              {(labelVariant ? [labelVariant] : variants.slice(0, 8)).map((variant) => (
+                <div key={variant.id} className="dymo-label">
+                  <div className="title">
+                    {variant.name} [{variant.setCode} #{variant.number}]
+                  </div>
+                  <div className="meta">
+                    {variant.finish} · {labelCondition} · {formatMoney(variant.market)}
+                  </div>
+                  <Barcode value={barcodeFor(variant.prefix, variant.tcgId, variant.finish)} />
+                </div>
+              ))}
+            </div>
+            <div className="no-print" style={{ marginTop: 16 }}>
+              {variants.slice(0, 24).map((variant) => (
+                <button key={variant.id} className="chip" style={{ margin: 4 }} onClick={() => setLabelVariant(variant)}>
+                  {variant.prefix} {variant.name} {variant.finish}
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        {tab === "ledger" ? (
+          <section className="panel">
+            <h2 style={{ marginTop: 0 }}>Cash ledger</h2>
+            {ledger.length === 0 ? <p className="muted">No completed buys yet. Finish a quote on the Counter tab.</p> : null}
+            {ledger.map((buy) => (
+              <div className="card-row" key={buy.id}>
+                <div>
+                  <strong>{buy.id}</strong>
+                  <div className="muted">
+                    {new Date(buy.createdAt).toLocaleString()} · {buy.payoutMode} · {buy.customer.name || "Walk-in"}
+                  </div>
+                  {buy.agreementRequired ? (
+                    <Link href={`/agreement/${buy.id}`} className="warn-text">
+                      Print purchase agreement
+                    </Link>
+                  ) : null}
+                </div>
+                <div className="money">{formatMoney(buy.payoutTotal)}</div>
+              </div>
+            ))}
+          </section>
+        ) : null}
+
+        {tab === "shopify" ? (
+          <section className="panel">
+            <h2 style={{ marginTop: 0 }}>Shopify POS intake</h2>
+            <p className="muted">
+              Store 31ihab-hr.myshopify.com · Location Clockwork Gaming · publish only to Point of Sale. Online Store and Shop stay off.
+            </p>
+            <div className="chip-row" style={{ marginBottom: 12 }}>
+              <button className={`chip ${distributor === "Buylist" ? "active" : ""}`} onClick={() => setDistributor("Buylist")}>
+                Buylist
+              </button>
+              <button className={`chip ${distributor === "Trade-In" ? "active" : ""}`} onClick={() => setDistributor("Trade-In")}>
+                Trade-In
+              </button>
+              {CONDITIONS.map((c) => (
+                <button key={c} className={`chip ${labelCondition === c ? "active" : ""}`} onClick={() => setLabelCondition(c)}>
+                  {c}
+                </button>
+              ))}
+            </div>
+            {variants.slice(0, 12).map((variant) => (
+              <div className="card-row" key={variant.id}>
+                <div>
+                  <strong>
+                    {shopifyTitle(variant.prefix, variant.name, variant.setName, variant.number, variant.finish, labelCondition)}
+                  </strong>
+                  <div className="muted">
+                    SKU {skuFor(variant.prefix, variant.tcgId, variant.finish, labelCondition)} · {GAMES[variant.prefix].vendor}
+                  </div>
+                </div>
+                <button className="btn secondary" onClick={() => previewShopify(variant)}>
+                  Preview payload
+                </button>
+              </div>
+            ))}
+            {shopifyPreview ? (
+              <pre
+                style={{
+                  whiteSpace: "pre-wrap",
+                  background: "#0b0907",
+                  padding: 12,
+                  borderRadius: 12,
+                  overflow: "auto",
+                  fontSize: 12,
+                }}
+              >
+                {shopifyPreview}
+              </pre>
+            ) : null}
+          </section>
+        ) : null}
+
+        {tab === "counter" ? (
+          <section className="panel" style={{ marginTop: 14 }}>
+            <h3 style={{ marginTop: 0 }}>Locked buy scale DA · {BUY_SCALE_LOCKED_ON}</h3>
+            <div className="muted">Singles as % of TCGplayer Market, cash / store credit. Under $1.00 goes to the bulk bin.</div>
+            {SINGLES_SCALE.map((band) => (
+              <div key={band.label} className="card-row">
+                <span>{band.label}</span>
+                <span className="money">
+                  {band.cash === 0 ? "Bulk" : `${Math.round(band.cash * 100)}% / ${Math.round(band.credit * 100)}%`}
+                </span>
+              </div>
+            ))}
+          </section>
+        ) : null}
+
+        <p className="muted no-print" style={{ marginTop: 18 }}>
+          Customer estimates: <Link href="/estimate">/estimate</Link>
+        </p>
+      </main>
+
+      {lines.length > 0 && (tab === "counter" || tab === "sealed" || tab === "slabs") ? (
+        <button
+          className="quote-dock no-print"
+          onClick={() => document.getElementById("quote-panel")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+        >
+          <span>
+            Quote · {lines.reduce((sum, line) => sum + line.qty, 0)} item
+            {lines.reduce((sum, line) => sum + line.qty, 0) === 1 ? "" : "s"}
+          </span>
+          <span>{formatMoney(payoutTotal)}</span>
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function QuotePanel(props: {
+  payout: PayoutMode;
+  setPayout: (mode: PayoutMode) => void;
+  lines: QuoteLine[];
+  setLines: (lines: QuoteLine[]) => void;
+  cashTotal: number;
+  creditTotal: number;
+  payoutTotal: number;
+  ownerApproval: boolean;
+  agreementRequired: boolean;
+  customer: CustomerInfo;
+  setCustomer: (c: CustomerInfo) => void;
+  busy: boolean;
+  onComplete: () => void;
+}) {
+  return (
+    <section className="panel" id="quote-panel">
+      <h2 style={{ marginTop: 0 }}>Quote</h2>
+      <div className="chip-row" style={{ marginBottom: 10 }}>
+        <button className={`chip ${props.payout === "cash" ? "active" : ""}`} onClick={() => props.setPayout("cash")}>
+          Cash
+        </button>
+        <button className={`chip ${props.payout === "credit" ? "active" : ""}`} onClick={() => props.setPayout("credit")}>
+          Store credit
+        </button>
+      </div>
+      {props.lines.length === 0 ? <p className="muted">Add cards, sealed, or slabs to build a quote.</p> : null}
+      {props.lines.map((line) => (
+        <div className="line-row" key={line.id}>
+          <div>
+            <strong>{line.title}</strong>
+            <div className="muted">
+              {line.finish ?? line.kind} {line.condition ?? ""} · qty {line.qty}
+              {line.bulk ? " · bulk bin" : ""}
+              {line.paused ? " · paused" : ""}
+            </div>
+            {line.ownerApproval ? <div className="bad-text">Owner approval required</div> : null}
+          </div>
+          <div style={{ textAlign: "right" }}>
+            <div className="money">{formatMoney((props.payout === "cash" ? line.cashEach : line.creditEach) * line.qty)}</div>
+            <button className="btn secondary" onClick={() => props.setLines(props.lines.filter((l) => l.id !== line.id))}>
+              Remove
+            </button>
+          </div>
+        </div>
+      ))}
+      <div className="quote-total">
+        <div>
+          <div className="muted">Cash {formatMoney(props.cashTotal)}</div>
+          <div className="muted">Credit {formatMoney(props.creditTotal)}</div>
+        </div>
+        <div className="money" style={{ fontSize: "1.4rem" }}>
+          {formatMoney(props.payoutTotal)}
+        </div>
+      </div>
+      {props.ownerApproval ? <p className="bad-text">Owner Approval Required — a card or this quote is over $250.</p> : null}
+      {props.payout === "credit" ? (
+        <p className="muted">Store Credit quotes do not require a cash receipt or parent signature.</p>
+      ) : null}
+      {props.agreementRequired ? (
+        <p className="warn-text">Cash payout over $200: a printable Purchase Agreement will generate after you complete the buy.</p>
+      ) : null}
+      <div style={{ display: "grid", gap: 8, marginTop: 12 }}>
+        <input
+          className="field"
+          placeholder="Customer name"
+          value={props.customer.name}
+          onChange={(e) => props.setCustomer({ ...props.customer, name: e.target.value })}
+        />
+        <input
+          className="field"
+          placeholder="Phone"
+          value={props.customer.phone}
+          onChange={(e) => props.setCustomer({ ...props.customer, phone: e.target.value })}
+        />
+        <input
+          className="field"
+          placeholder="Email"
+          value={props.customer.email}
+          onChange={(e) => props.setCustomer({ ...props.customer, email: e.target.value })}
+        />
+        <label className="muted" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <input
+            type="checkbox"
+            checked={props.customer.under18}
+            onChange={(e) => props.setCustomer({ ...props.customer, under18: e.target.checked })}
+          />
+          Customer is under 18
+        </label>
+      </div>
+      <button className="btn" style={{ width: "100%", marginTop: 12 }} disabled={!props.lines.length || props.busy} onClick={props.onComplete}>
+        Complete buy
+      </button>
+    </section>
+  );
+}

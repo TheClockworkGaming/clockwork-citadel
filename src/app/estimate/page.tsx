@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { CitadelEmblem } from "@/components/CitadelEmblem";
 import { PrintingList } from "@/components/PrintingList";
 import { PrintingModal } from "@/components/PrintingModal";
 import { priceSingle } from "@/lib/buy-scale";
@@ -69,9 +70,12 @@ export default function EstimatePage() {
   return (
     <div className="citadel-shell">
       <header className="citadel-top">
-        <div className="brand-mark">
-          <strong>Clockwork Gaming</strong>
-          <span>Trade-in estimate</span>
+        <div className="brand-lockup">
+          <CitadelEmblem />
+          <div className="brand-mark">
+            <strong>THE CLOCKWORK</strong>
+            <span>CITADEL</span>
+          </div>
         </div>
         <Link className="badge" href="/">
           Staff counter

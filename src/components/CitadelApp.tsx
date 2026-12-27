@@ -20,6 +20,7 @@ import {
 import { barcodeFor, shopifyTitle, skuFor } from "@/lib/catalog-ids";
 import { cardImageSrc, finishLabel, groupPrintings, type PrintingGroup } from "@/lib/printings";
 import { CardImage } from "@/components/CardImage";
+import { CitadelEmblem } from "@/components/CitadelEmblem";
 import { PriceSyncPanel } from "@/components/PriceSyncPanel";
 import { formatMoney, roundMoney } from "@/lib/money";
 import {
@@ -40,7 +41,7 @@ import type {
   SealedSku,
   SlabRecord,
 } from "@/lib/types";
-import { CONDITIONS, GAME_PREFIXES, GAMES } from "@/lib/types";
+import { CONDITIONS, GAMES } from "@/lib/types";
 
 type Tab = "counter" | "sealed" | "slabs" | "labels" | "ledger" | "prices" | "shopify";
 
@@ -62,6 +63,15 @@ type CatalogResponse = {
 
 const emptyCustomer: CustomerInfo = { name: "", phone: "", email: "", under18: false };
 
+const GAME_FILTERS: Array<[GamePrefix | "ALL", string]> = [
+  ["ALL", "All"],
+  ["MTG", "Magic"],
+  ["PKMN", "Pokémon"],
+  ["RB", "Riftbound"],
+  ["LOR", "Lorcana"],
+  ["OP", "One Piece"],
+];
+
 export function CitadelApp() {
   const [tab, setTab] = useState<Tab>("counter");
   const [data, setData] = useState<CatalogResponse | null>(null);
@@ -69,7 +79,6 @@ export function CitadelApp() {
   const [query, setQuery] = useState("");
   const [game, setGame] = useState<GamePrefix | "ALL">("ALL");
   const [payout, setPayout] = useState<PayoutMode>("cash");
-  const [condition, setCondition] = useState<Condition>("NM");
   const [lines, setLines] = useState<QuoteLine[]>([]);
   const [customer, setCustomer] = useState<CustomerInfo>(emptyCustomer);
   const [hotlistDefault, setHotlistDefault] = useState(false);
@@ -86,6 +95,8 @@ export function CitadelApp() {
   const [searchNote, setSearchNote] = useState("");
   const [searching, setSearching] = useState(false);
   const [openPrinting, setOpenPrinting] = useState<PrintingGroup | null>(null);
+  const [quoteOpen, setQuoteOpen] = useState(false);
+  const [syncLabel, setSyncLabel] = useState("Sync: Checking");
 
   async function load() {
     const response = await fetch("/api/catalog");
@@ -97,6 +108,15 @@ export function CitadelApp() {
 
   useEffect(() => {
     load().catch((err: unknown) => setError(err instanceof Error ? err.message : "Load failed"));
+    fetch("/api/shopify/reprice")
+      .then((response) => response.json())
+      .then((json: { latest?: { status?: string } | null }) => {
+        if (!json.latest) setSyncLabel("Sync: Not run");
+        else if (json.latest.status === "ok") setSyncLabel("Sync: Live");
+        else if (json.latest.status === "partial") setSyncLabel("Sync: Partial");
+        else setSyncLabel("Sync: Failed");
+      })
+      .catch(() => setSyncLabel("Sync: Unavailable"));
   }, []);
 
   useEffect(() => {
@@ -149,9 +169,29 @@ export function CitadelApp() {
     return lines.filter((l) => l.variantId === variantId).reduce((sum, l) => sum + l.qty, 0);
   }
 
+  function changeLineQty(lineId: string, nextQty: number) {
+    const line = lines.find((item) => item.id === lineId);
+    if (!line) return;
+    const qty = Math.max(1, Math.floor(nextQty));
+    if (line.kind === "single" && line.variantId) {
+      const others = lines
+        .filter((item) => item.id !== lineId && item.variantId === line.variantId)
+        .reduce((sum, item) => sum + item.qty, 0);
+      const used = (data?.inventory[line.variantId] ?? 0) + others;
+      if (used + qty > line.cap) {
+        setNotice(`Copy cap: ${line.name ?? line.title} is already at ${line.cap}x.`);
+        return;
+      }
+      setLines(lines.map((item) => (item.id === lineId ? { ...item, qty, capUsed: used + qty } : item)));
+      setNotice("");
+      return;
+    }
+    setLines(lines.map((item) => (item.id === lineId ? { ...item, qty } : item)));
+  }
+
   function addSingle(
     variant: CardVariant,
-    nextCondition: Condition = condition,
+    nextCondition: Condition = "NM",
     qty = 1,
     hotlist = Boolean(variant.hotlist) || hotlistDefault,
   ) {
@@ -400,111 +440,106 @@ export function CitadelApp() {
     );
   }
 
+  const shopifyConnected = data.shopifyMode === "live";
+  const quotePanel = (
+    <QuotePanel
+      payout={payout}
+      setPayout={setPayout}
+      lines={lines}
+      setLines={setLines}
+      cashTotal={cashTotal}
+      creditTotal={creditTotal}
+      payoutTotal={payoutTotal}
+      ownerApproval={ownerApproval}
+      agreementRequired={agreementRequired}
+      customer={customer}
+      setCustomer={setCustomer}
+      busy={busy}
+      shopifyConnected={shopifyConnected}
+      onQty={changeLineQty}
+      onComplete={completeBuy}
+    />
+  );
+
   return (
     <div className="citadel-shell">
-      <header className="citadel-top">
-        <div className="brand-mark">
-          <strong>Clockwork Gaming</strong>
-          <span>The Clockwork Citadel</span>
+      <header className="citadel-top no-print">
+        <div className="brand-lockup">
+          <CitadelEmblem />
+          <div className="brand-mark">
+            <strong>THE CLOCKWORK</strong>
+            <span>CITADEL</span>
+          </div>
         </div>
-        <div className="chip-row">
-          <span className={`badge ${data.catalog.mode === "justtcg" ? "live" : "warn"}`}>
-            {data.catalog.mode === "justtcg" ? "JustTCG live" : "Sample / Demo"}
+        <nav className="top-nav" aria-label="Citadel sections">
+          {(
+            [
+              ["counter", "Counter"],
+              ["ledger", "Ledger"],
+              ["prices", "Prices"],
+              ["shopify", "Shopify"],
+            ] as Array<[Tab, string]>
+          ).map(([id, label]) => (
+            <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
+              {label}
+            </button>
+          ))}
+        </nav>
+        <div className="top-status">
+          <span>
+            <i className={`status-dot ${syncLabel === "Sync: Live" ? "" : "off"}`} />
+            {syncLabel}
           </span>
-          <span className={`badge ${data.shopifyMode === "live" ? "live" : "warn"}`}>
-            Shopify {data.shopifyMode === "live" ? "live" : "preview"}
+          <span>
+            <i className={`status-dot ${shopifyConnected ? "" : "off"}`} />
+            {shopifyConnected ? "Shopify: Connected" : "Shopify: Not connected"}
           </span>
         </div>
       </header>
 
-      <nav className="nav-bar no-print" aria-label="Citadel sections">
-        {(
-          [
-            ["counter", "Counter"],
-            ["sealed", "Sealed"],
-            ["slabs", "Slabs"],
-            ["labels", "Labels"],
-            ["ledger", "Ledger"],
-            ["prices", "Prices"],
-            ["shopify", "Shopify"],
-          ] as Array<[Tab, string]>
-        ).map(([id, label]) => (
-          <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
-            {label}
-          </button>
-        ))}
-      </nav>
-
       <main className="citadel-main">
-        <p className="muted" style={{ marginTop: 0 }}>
-          {data.catalog.note} Buy scale locked {BUY_SCALE_LOCKED_ON}. 357 Canton Road, Cumming, GA 30040.
-        </p>
-        {notice ? <p className="warn-text">{notice}</p> : null}
+        {notice ? <p className="warn-text" style={{ padding: "10px 16px 0" }}>{notice}</p> : null}
 
         {tab === "counter" ? (
-          <div className="grid-2">
-            <section className="panel">
-              <div className="chip-row" style={{ marginBottom: 10 }}>
-                <button className={`chip ${game === "ALL" ? "active" : ""}`} onClick={() => setGame("ALL")}>
-                  All games
-                </button>
-                {GAME_PREFIXES.map((prefix) => (
-                  <button
-                    key={prefix}
-                    className={`chip ${game === prefix ? "active" : ""}`}
-                    onClick={() => setGame(prefix)}
-                  >
-                    {prefix}
-                  </button>
-                ))}
-              </div>
+          <div className="counter-workspace">
+            <section className="gallery-pane">
               <input
-                className="field"
-                placeholder="Search JustTCG, e.g. Old Gnawbone"
+                className="search-field"
+                placeholder="Search cards, sets, or numbers"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
+              <div className="game-pills">
+                {GAME_FILTERS.map(([id, label]) => (
+                  <button key={id} className={game === id ? "active" : ""} onClick={() => setGame(id)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
               {query.trim().length < 2 ? (
-                <p className="muted">Search JustTCG by card name to look up live prices and build a quote.</p>
+                <p className="muted">Search JustTCG by card name, set, or collector number.</p>
               ) : null}
               {searching ? <p className="muted">Searching JustTCG…</p> : null}
               {searchNote && query.trim().length >= 2 ? <p className="muted">{searchNote}</p> : null}
               {query.trim().length >= 2 && !searching && filtered.length === 0 ? (
                 <p className="warn-text">No cards matched “{query.trim()}”.</p>
               ) : null}
-              <div className="chip-row" style={{ margin: "10px 0" }}>
-                {CONDITIONS.map((c) => (
-                  <button key={c} className={`chip ${condition === c ? "active" : ""}`} onClick={() => setCondition(c)}>
-                    {c}
-                  </button>
-                ))}
-              </div>
               <label className="muted" style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
                 <input type="checkbox" checked={hotlistDefault} onChange={(e) => setHotlistDefault(e.target.checked)} />
                 Hotlist +5 pts (never raises copy cap)
               </label>
-              <label className="muted" style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
+              <label className="muted" style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 12 }}>
                 <input type="checkbox" checked={newSetPause} onChange={togglePause} />
                 New Set Days 1–14: Pause instead of −10 pts
               </label>
               {searching ? null : <PrintingList groups={groupPrintings(filtered)} onOpen={setOpenPrinting} />}
+              <div className="secondary-links">
+                <button type="button" onClick={() => setTab("sealed")}>Sealed intake</button>
+                <button type="button" onClick={() => setTab("slabs")}>Pokémon slabs</button>
+                <button type="button" onClick={() => setTab("labels")}>DYMO labels</button>
+              </div>
             </section>
-
-            <QuotePanel
-              payout={payout}
-              setPayout={setPayout}
-              lines={lines}
-              setLines={setLines}
-              cashTotal={cashTotal}
-              creditTotal={creditTotal}
-              payoutTotal={payoutTotal}
-              ownerApproval={ownerApproval}
-              agreementRequired={agreementRequired}
-              customer={customer}
-              setCustomer={setCustomer}
-              busy={busy}
-              onComplete={completeBuy}
-            />
+            <div className="quote-pane desktop-only">{quotePanel}</div>
           </div>
         ) : null}
 
@@ -554,21 +589,7 @@ export function CitadelApp() {
                 );
               })}
             </section>
-            <QuotePanel
-              payout={payout}
-              setPayout={setPayout}
-              lines={lines}
-              setLines={setLines}
-              cashTotal={cashTotal}
-              creditTotal={creditTotal}
-              payoutTotal={payoutTotal}
-              ownerApproval={ownerApproval}
-              agreementRequired={agreementRequired}
-              customer={customer}
-              setCustomer={setCustomer}
-              busy={busy}
-              onComplete={completeBuy}
-            />
+            <div className="quote-pane">{quotePanel}</div>
           </div>
         ) : null}
 
@@ -603,21 +624,7 @@ export function CitadelApp() {
                 );
               })}
             </section>
-            <QuotePanel
-              payout={payout}
-              setPayout={setPayout}
-              lines={lines}
-              setLines={setLines}
-              cashTotal={cashTotal}
-              creditTotal={creditTotal}
-              payoutTotal={payoutTotal}
-              ownerApproval={ownerApproval}
-              agreementRequired={agreementRequired}
-              customer={customer}
-              setCustomer={setCustomer}
-              busy={busy}
-              onComplete={completeBuy}
-            />
+            <div className="quote-pane">{quotePanel}</div>
           </div>
         ) : null}
 
@@ -790,17 +797,23 @@ export function CitadelApp() {
         </p>
       </main>
 
-      {lines.length > 0 && (tab === "counter" || tab === "sealed" || tab === "slabs") ? (
-        <button
-          className="quote-dock no-print"
-          onClick={() => document.getElementById("quote-panel")?.scrollIntoView({ behavior: "smooth", block: "start" })}
-        >
+      {tab === "counter" && !quoteOpen ? (
+        <button className="quote-dock no-print" onClick={() => setQuoteOpen(true)}>
           <span>
-            Quote · {lines.reduce((sum, line) => sum + line.qty, 0)} item
-            {lines.reduce((sum, line) => sum + line.qty, 0) === 1 ? "" : "s"}
+            Live quote · {lines.reduce((sum, line) => sum + line.qty, 0)}{" "}
+            {lines.reduce((sum, line) => sum + line.qty, 0) === 1 ? "copy" : "copies"}
           </span>
           <span>{formatMoney(payoutTotal)}</span>
         </button>
+      ) : null}
+
+      {tab === "counter" && quoteOpen ? (
+        <div className="quote-drawer no-print">
+          <button className="btn secondary drawer-close" onClick={() => setQuoteOpen(false)}>
+            Back to search
+          </button>
+          <div className="quote-pane">{quotePanel}</div>
+        </div>
       ) : null}
 
       {openPrinting ? (
@@ -832,82 +845,97 @@ function QuotePanel(props: {
   customer: CustomerInfo;
   setCustomer: (c: CustomerInfo) => void;
   busy: boolean;
+  shopifyConnected: boolean;
+  onQty: (lineId: string, qty: number) => void;
   onComplete: () => void;
 }) {
+  const copies = props.lines.reduce((sum, line) => sum + line.qty, 0);
+  const capped = props.lines.filter((line) => line.capUsed >= line.cap);
+
+  function nearestDollar() {
+    props.setLines(
+      props.lines.map((line) => {
+        const total = (props.payout === "cash" ? line.cashEach : line.creditEach) * line.qty;
+        const nearest = Math.round(total);
+        if (nearest === Math.floor(total)) return roundLineTotal(line, props.payout, "down");
+        if (nearest === Math.ceil(total) && total !== Math.floor(total)) {
+          return total - Math.floor(total) >= 0.5
+            ? roundLineTotal(line, props.payout, "up")
+            : roundLineTotal(line, props.payout, "down");
+        }
+        return line;
+      }),
+    );
+  }
+
   return (
-    <section className="panel" id="quote-panel">
-      <h2 style={{ marginTop: 0 }}>Quote</h2>
-      <div className="chip-row" style={{ marginBottom: 10 }}>
-        <button className={`chip ${props.payout === "cash" ? "active" : ""}`} onClick={() => props.setPayout("cash")}>
-          Cash
-        </button>
-        <button className={`chip ${props.payout === "credit" ? "active" : ""}`} onClick={() => props.setPayout("credit")}>
-          Store credit
-        </button>
+    <section id="quote-panel">
+      <div className="quote-head">
+        <h2>Live quote</h2>
+        <span className="muted">
+          {props.lines.length} card{props.lines.length === 1 ? "" : "s"} · {copies} {copies === 1 ? "copy" : "copies"}
+        </span>
       </div>
-      {props.lines.length === 0 ? <p className="muted">Add cards, sealed, or slabs to build a quote.</p> : null}
+      {props.lines.length === 0 ? <p className="muted">Search a card and add it to start a quote.</p> : null}
       {props.lines.map((line) => (
-        <div className="line-row" key={line.id}>
-          <div className="quote-line-main">
-            {line.kind === "single" && line.name ? (
-              <CardImage
-                src={cardImageSrc({
-                  prefix: line.prefix ?? "MTG",
-                  name: line.name,
-                  setName: line.setName ?? "",
-                  setCode: line.setCode ?? "",
-                  number: line.number ?? "",
-                  imageUrl: line.imageUrl,
-                  imageTcgId: line.imageTcgId,
-                  scryfallId: line.scryfallId,
-                })}
-                alt={`${line.name} thumbnail`}
-              />
-            ) : null}
-            <div>
-            <strong>{line.title}</strong>
+        <div className="quote-line" key={line.id}>
+          {line.kind === "single" && line.name ? (
+            <CardImage
+              src={cardImageSrc({
+                prefix: line.prefix ?? "MTG",
+                name: line.name,
+                setName: line.setName ?? "",
+                setCode: line.setCode ?? "",
+                number: line.number ?? "",
+                imageUrl: line.imageUrl,
+                imageTcgId: line.imageTcgId,
+                scryfallId: line.scryfallId,
+              })}
+              alt={`${line.name} thumbnail`}
+            />
+          ) : (
+            <span />
+          )}
+          <div>
+            <strong>{line.name ?? line.title}</strong>
             <div className="muted">
-              {line.prefix && line.finish ? finishLabel(line.prefix, line.finish) : (line.finish ?? line.kind)} {line.condition ?? ""} · qty {line.qty}
-              {line.bulk ? " · bulk bin" : ""}
-              {line.paused ? " · paused" : ""}
+              {line.prefix ? GAMES[line.prefix].name : line.kind}
+              {line.setCode || line.number ? ` · ${line.setCode ?? ""} #${line.number ?? ""}` : ""}
+            </div>
+            <div className="chip-row" style={{ marginTop: 6 }}>
+              {line.condition ? <span className="pill">{line.condition}</span> : null}
+              {line.finish && line.prefix ? <span className="pill">{finishLabel(line.prefix, line.finish)}</span> : null}
+              {line.bulk ? <span className="pill">Bulk bin</span> : null}
+              {line.paused ? <span className="pill">Paused</span> : null}
             </div>
             {line.ownerApproval ? <div className="bad-text">Owner approval required</div> : null}
-            </div>
-          </div>
-          <div style={{ textAlign: "right" }}>
-            <div className="money">{formatMoney((props.payout === "cash" ? line.cashEach : line.creditEach) * line.qty)}</div>
-            <input
-              className="field"
-              style={{ marginTop: 6, minHeight: 40 }}
-              type="number"
-              step="0.01"
-              min="0"
-              aria-label={`Offer for ${line.title}`}
-              value={props.payout === "cash" ? line.cashEach : line.creditEach}
-              onChange={(e) =>
-                props.setLines(
-                  props.lines.map((item) =>
-                    item.id === line.id ? setLineUnit(item, props.payout, Number(e.target.value)) : item,
-                  ),
-                )
-              }
-            />
-            <div className="chip-row" style={{ justifyContent: "flex-end", marginTop: 6 }}>
-              <button
-                className="chip"
-                onClick={() =>
-                  props.setLines(props.lines.map((item) => (item.id === line.id ? roundLineTotal(item, props.payout, "down") : item)))
+            <div className="quote-line-controls">
+              <input
+                className="price-input"
+                type="number"
+                step="0.01"
+                min="0"
+                aria-label={`Offer for ${line.title}`}
+                value={props.payout === "cash" ? line.cashEach : line.creditEach}
+                onChange={(e) =>
+                  props.setLines(
+                    props.lines.map((item) =>
+                      item.id === line.id ? setLineUnit(item, props.payout, Number(e.target.value)) : item,
+                    ),
+                  )
                 }
-              >
-                -$
-              </button>
-              <button
-                className="chip"
-                onClick={() =>
-                  props.setLines(props.lines.map((item) => (item.id === line.id ? roundLineTotal(item, props.payout, "up") : item)))
-                }
-              >
-                +$
+              />
+              <div className="stepper">
+                <button type="button" aria-label={`Decrease quantity for ${line.title}`} onClick={() => props.onQty(line.id, line.qty - 1)}>
+                  −
+                </button>
+                <span>{line.qty}</span>
+                <button type="button" aria-label={`Increase quantity for ${line.title}`} onClick={() => props.onQty(line.id, line.qty + 1)}>
+                  +
+                </button>
+              </div>
+              <button className="icon-btn" aria-label={`Remove ${line.title}`} onClick={() => props.setLines(props.lines.filter((item) => item.id !== line.id))}>
+                ×
               </button>
             </div>
             {line.priceEdited ? (
@@ -918,72 +946,57 @@ function QuotePanel(props: {
                 </button>
               </div>
             ) : null}
-            <button className="btn secondary" onClick={() => props.setLines(props.lines.filter((l) => l.id !== line.id))}>
-              Remove
-            </button>
           </div>
         </div>
       ))}
-      <div className="quote-total">
-        <div>
-          <div className="muted">Cash {formatMoney(props.cashTotal)}</div>
-          <div className="muted">Credit {formatMoney(props.creditTotal)}</div>
+      {capped.length ? (
+        <div className="cap-banner" role="status">
+          <span aria-hidden="true">⚠</span>
+          <span>
+            Copy cap reached · {capped.map((line) => `${line.name ?? line.title} (max ${line.cap})`).join(", ")}. Review before completing.
+          </span>
         </div>
-        <div className="money" style={{ fontSize: "1.4rem" }}>
-          {formatMoney(props.payoutTotal)}
-        </div>
+      ) : null}
+      <div className="offer-cards">
+        <button className={`offer-card cash ${props.payout === "cash" ? "selected" : ""}`} onClick={() => props.setPayout("cash")}>
+          <span>Cash {props.payout === "cash" ? "●" : "○"}</span>
+          <span className="money">{formatMoney(props.cashTotal)}</span>
+        </button>
+        <button className={`offer-card credit ${props.payout === "credit" ? "selected" : ""}`} onClick={() => props.setPayout("credit")}>
+          <span>Store credit {props.payout === "credit" ? "●" : "○"}</span>
+          <span className="money">{formatMoney(props.creditTotal)}</span>
+        </button>
       </div>
-      <div className="chip-row" style={{ marginTop: 8 }}>
-        <button className="chip" onClick={() => props.setLines(roundQuoteTotal(props.lines, props.payout, "down"))}>
-          Round total down
-        </button>
-        <button className="chip" onClick={() => props.setLines(roundQuoteTotal(props.lines, props.payout, "up"))}>
-          Round total up
-        </button>
-        {props.lines.some((line) => line.priceEdited) ? (
-          <button className="chip" onClick={() => props.setLines(resetQuotePrices(props.lines))}>
-            Reset offers
-          </button>
-        ) : null}
+      <div className="round-row">
+        <span>Rounding</span>
+        <div className="chip-row">
+          <button className="chip" onClick={() => props.setLines(resetQuotePrices(props.lines))}>Exact</button>
+          <button className="chip" onClick={() => props.setLines(roundQuoteTotal(props.lines, props.payout, "down"))}>Round down</button>
+          <button className="chip" onClick={nearestDollar}>Nearest $1</button>
+          <button className="chip" onClick={() => props.setLines(roundQuoteTotal(props.lines, props.payout, "up"))}>Round up</button>
+        </div>
       </div>
       {props.ownerApproval ? <p className="bad-text">Owner Approval Required — a card or this quote is over $250.</p> : null}
-      {props.payout === "credit" ? (
-        <p className="muted">Store Credit quotes do not require a cash receipt or parent signature.</p>
-      ) : null}
+      {props.payout === "credit" ? <p className="muted">Store credit does not require a cash receipt or parent signature.</p> : null}
       {props.agreementRequired ? (
-        <p className="warn-text">Cash payout over $200: a printable Purchase Agreement will generate after you complete the buy.</p>
+        <p className="warn-text">Cash payout over $200: a printable Purchase Agreement will generate after intake.</p>
       ) : null}
       <div style={{ display: "grid", gap: 8, marginTop: 12 }}>
-        <input
-          className="field"
-          placeholder="Customer name"
-          value={props.customer.name}
-          onChange={(e) => props.setCustomer({ ...props.customer, name: e.target.value })}
-        />
-        <input
-          className="field"
-          placeholder="Phone"
-          value={props.customer.phone}
-          onChange={(e) => props.setCustomer({ ...props.customer, phone: e.target.value })}
-        />
-        <input
-          className="field"
-          placeholder="Email"
-          value={props.customer.email}
-          onChange={(e) => props.setCustomer({ ...props.customer, email: e.target.value })}
-        />
+        <input className="field" placeholder="Customer name" value={props.customer.name} onChange={(e) => props.setCustomer({ ...props.customer, name: e.target.value })} />
+        <input className="field" placeholder="Phone" value={props.customer.phone} onChange={(e) => props.setCustomer({ ...props.customer, phone: e.target.value })} />
+        <input className="field" placeholder="Email" value={props.customer.email} onChange={(e) => props.setCustomer({ ...props.customer, email: e.target.value })} />
         <label className="muted" style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <input
-            type="checkbox"
-            checked={props.customer.under18}
-            onChange={(e) => props.setCustomer({ ...props.customer, under18: e.target.checked })}
-          />
+          <input type="checkbox" checked={props.customer.under18} onChange={(e) => props.setCustomer({ ...props.customer, under18: e.target.checked })} />
           Customer is under 18
         </label>
       </div>
-      <button className="btn" style={{ width: "100%", marginTop: 12 }} disabled={!props.lines.length || props.busy} onClick={props.onComplete}>
-        Complete buy
+      <button className="btn complete-btn" disabled={!props.lines.length || props.busy} onClick={props.onComplete}>
+        {props.busy ? "Completing intake…" : "Complete intake →"}
       </button>
+      <div className="quote-footer">
+        <span>Barcode labels available</span>
+        <span>{props.shopifyConnected ? "Shopify: Connected" : "Shopify: Not connected"}</span>
+      </div>
     </section>
   );
 }

@@ -2,7 +2,8 @@
 
 import { CardImage } from "@/components/CardImage";
 import { formatMoney } from "@/lib/money";
-import { cardImageSrc, defaultFinish, finishLabel, type PrintingGroup } from "@/lib/printings";
+import { cardImageSrc, defaultFinish, type PrintingGroup } from "@/lib/printings";
+import { GAMES } from "@/lib/types";
 
 export function PrintingList({
   groups,
@@ -12,26 +13,17 @@ export function PrintingList({
   onOpen: (group: PrintingGroup) => void;
 }) {
   return (
-    <div>
+    <div className="card-gallery">
       {groups.map((group) => {
-        const low = defaultFinish(group).market;
+        const finish = defaultFinish(group);
         return (
-          <button key={group.key} className="printing-row" onClick={() => onOpen(group)}>
+          <button key={group.key} className="gallery-card" onClick={() => onOpen(group)}>
             <CardImage src={cardImageSrc(group)} alt={`${group.name} ${group.setName}`} />
-            <div className="printing-copy">
-              <span className="badge">{group.prefix}</span>
-              <strong>
-                {group.name}
-              </strong>
-              <div className="muted">
-                {group.setName} #{group.number || "—"}
-              </div>
-              <div className="muted">
-                {group.finishes.length} finish{group.finishes.length === 1 ? "" : "es"} ·{" "}
-                {group.finishes.map((finish) => finishLabel(group.prefix, finish.finish)).join(" / ")}
-              </div>
-            </div>
-            <div className="money">{formatMoney(low)}</div>
+            <strong>{group.name}</strong>
+            <span className="gallery-meta">
+              {GAMES[group.prefix].name} · {group.setCode || group.setName} #{group.number || "—"}
+            </span>
+            <span className="money gallery-price">{formatMoney(finish.market)}</span>
           </button>
         );
       })}

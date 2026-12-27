@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CardImage } from "@/components/CardImage";
 import { copyCapForMarket, priceSingle } from "@/lib/buy-scale";
 import { formatMoney } from "@/lib/money";
 import { cardImageSrc, defaultFinish, finishLabel, type PrintingGroup } from "@/lib/printings";
-import { CONDITIONS, type CardVariant, type Condition, type PayoutMode } from "@/lib/types";
+import { CONDITIONS, GAMES, type CardVariant, type Condition, type PayoutMode } from "@/lib/types";
 
 export function PrintingModal({
   group,
@@ -32,6 +32,14 @@ export function PrintingModal({
   const [qty, setQty] = useState(1);
   const [hotlist, setHotlist] = useState(Boolean(initialFinish.hotlist));
   const variant = group.finishes.find((item) => item.id === finishId) ?? group.finishes[0];
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
   const cash = useMemo(() => {
     if (!variant) return null;
@@ -66,23 +74,31 @@ export function PrintingModal({
   const remaining = Math.max(0, cap - used);
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={`${group.name} printing details`}>
-      <div className="modal-card">
-        <button className="btn secondary modal-close" onClick={onClose}>
-          Close
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${group.name} printing details`}
+      onClick={onClose}
+    >
+      <div className="modal-card" onClick={(event) => event.stopPropagation()}>
+        <button className="modal-close" onClick={onClose} aria-label="Close card details">
+          ×
         </button>
         <div className="modal-grid">
           <CardImage src={cardImageSrc(group, true)} alt={`${group.name} card image`} large />
           <div>
-            <div className="badge">{group.prefix}</div>
-            <h2 style={{ margin: "8px 0" }}>{group.name}</h2>
+            <h2>{group.name}</h2>
             <p className="muted">
-              {group.setName} #{group.number || "—"}
+              {group.setName} · #{group.number || "—"}
             </p>
-            <p className="muted">Market {formatMoney(variant.market)}</p>
+            <span className="badge">{GAMES[group.prefix].name}</span>
+            <p className="market-label">Market reference</p>
+            <p className="money market-price">{formatMoney(variant.market)}</p>
 
-            <div className="chip-row" style={{ marginTop: 12 }}>
-              {[...group.finishes].sort((a, b) => Number(b.id === defaultFinish(group).id) - Number(a.id === defaultFinish(group).id)).map((finish) => (
+            <p className="market-label">Finish</p>
+            <div className="chip-row">
+              {group.finishes.map((finish) => (
                 <button
                   key={finish.id}
                   className={`chip ${finish.id === variant.id ? "active" : ""}`}
@@ -93,7 +109,8 @@ export function PrintingModal({
               ))}
             </div>
 
-            <div className="chip-row" style={{ marginTop: 10 }}>
+            <p className="market-label">Condition</p>
+            <div className="chip-row">
               {CONDITIONS.map((value) => (
                 <button
                   key={value}
@@ -105,13 +122,11 @@ export function PrintingModal({
               ))}
             </div>
 
-            <div className="quote-total">
-              <div>
-                <div>Cash {cash.bulk ? "Bulk" : formatMoney(cash.offer)}</div>
-                <div>Credit {credit.bulk ? "Bulk" : formatMoney(credit.offer)}</div>
-              </div>
-              <div className="money">{formatMoney((payout === "cash" ? cash.offer : credit.offer) * qty)}</div>
-            </div>
+            <p className="muted" style={{ marginTop: 12 }}>
+              Cash {cash.bulk ? "Bulk" : formatMoney(cash.offer)} · Credit {credit.bulk ? "Bulk" : formatMoney(credit.offer)}
+              {" · "}
+              {payout === "cash" ? "Cash" : "Store credit"} line {formatMoney((payout === "cash" ? cash.offer : credit.offer) * qty)}
+            </p>
 
             {mode === "counter" ? (
               <>
@@ -123,24 +138,27 @@ export function PrintingModal({
                   Hotlist +5 pts
                 </label>
                 {variant.newSet ? <p className="muted">New set printing: −10 pts or pause from counter settings.</p> : null}
-                <label className="muted" style={{ display: "block", marginTop: 10 }}>
-                  Quantity
-                  <input
-                    className="field"
-                    type="number"
-                    min={1}
-                    max={Math.max(1, remaining)}
-                    value={qty}
-                    onChange={(e) => setQty(Math.max(1, Math.floor(Number(e.target.value) || 1)))}
-                  />
-                </label>
+                <p className="market-label">Quantity</p>
+                <div className="stepper">
+                  <button type="button" aria-label="Decrease quantity" onClick={() => setQty((value) => Math.max(1, value - 1))}>
+                    −
+                  </button>
+                  <span>{qty}</span>
+                  <button
+                    type="button"
+                    aria-label="Increase quantity"
+                    onClick={() => setQty((value) => Math.min(Math.max(1, remaining), value + 1))}
+                  >
+                    +
+                  </button>
+                </div>
                 <button
                   className="btn"
-                  style={{ width: "100%", marginTop: 12 }}
+                  style={{ width: "100%", marginTop: 14 }}
                   disabled={remaining < 1}
                   onClick={() => onAdd(variant, condition, Math.min(qty, remaining), hotlist)}
                 >
-                  Add to Quote
+                  Add to quote
                 </button>
               </>
             ) : (

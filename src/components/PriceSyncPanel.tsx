@@ -134,7 +134,7 @@ export function PriceSyncPanel() {
           {latest.errors[0].title}: {latest.errors[0].message}
         </p>
       ) : null}
-      <button className="btn secondary" style={{ marginTop: 8 }} onClick={() => setOpen((value) => !value)}>
+      <button className="btn secondary" style={{ marginTop: 8, marginLeft: 8 }} onClick={() => setOpen((value) => !value)}>
         {open ? "Hide recent changes" : "Show recent changes"}
       </button>
       {open ? (

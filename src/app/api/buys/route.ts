@@ -1,4 +1,6 @@
+import { writeAudit } from "@/lib/audit";
 import { buyTotals, validateBuyLines } from "@/lib/buy-validate";
+import { budgetCheck, verifyOwnerPin } from "@/lib/owner-guard";
 import { rateLimit, requireStaff } from "@/lib/staff-auth";
 import { syncBuyToShopify } from "@/lib/shopify-sync";
 import { addInventory, addSealedInventory, getInventory, getSealedInventory, saveBuy } from "@/lib/store";
@@ -26,6 +28,7 @@ export async function POST(request: Request) {
     payoutMode?: PayoutMode;
     customer?: CustomerInfo;
     lines?: unknown;
+    overridePin?: string;
   } | null;
 
   const payoutMode = body?.payoutMode;
@@ -41,6 +44,14 @@ export async function POST(request: Request) {
   if (!checked.ok) return Response.json({ error: checked.error }, { status: checked.status });
 
   const totals = buyTotals(checked.lines, payoutMode);
+  const guard = await budgetCheck(totals.payoutTotal, totals.ownerApproval);
+  if (!guard.ok) {
+    const pinOk = body?.overridePin ? await verifyOwnerPin(body.overridePin) : false;
+    if (!pinOk) {
+      return Response.json({ error: guard.reason, pinRequired: true, remaining: guard.remaining }, { status: 403 });
+    }
+    await writeAudit(identity.email, "pin_override", guard.reason ?? "Owner override");
+  }
   const id = `CWBUY-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 
   const saved = await saveBuy({
@@ -73,5 +84,6 @@ export async function POST(request: Request) {
   }
 
   const synced = await syncBuyToShopify(saved);
+  await writeAudit(identity.email, "quote_accepted", saved.id);
   return Response.json({ buy: synced }, { headers: { "cache-control": "private, no-store" } });
 }

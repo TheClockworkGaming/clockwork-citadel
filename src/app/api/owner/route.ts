@@ -1,0 +1,98 @@
+import { writeAudit, listAudit } from "@/lib/audit";
+import { getBudgetSettings, saveBudgetSettings, setOwnerPin } from "@/lib/owner-guard";
+import { sql } from "@/lib/db";
+import { requireStaff } from "@/lib/staff-auth";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+async function snapshot() {
+  const tables = ["buys", "quotes", "stock_items", "purchase_orders", "receiving_sessions", "tcg_sales", "settings", "buylist_items"];
+  const payload: Record<string, unknown> = {};
+  for (const table of tables) {
+    payload[table] = await sql(`select * from ${table}`);
+  }
+  return payload;
+}
+
+export async function GET(request: Request) {
+  const identity = await requireStaff(request);
+  if (identity instanceof Response) return identity;
+  const url = new URL(request.url);
+  if (url.searchParams.get("audit") === "1") {
+    return Response.json({ entries: await listAudit(url.searchParams.get("q") ?? "") });
+  }
+  if (url.searchParams.get("backup")) {
+    const rows = await sql<{ payload: unknown }>("select payload from backups where id = $1", [url.searchParams.get("backup")]);
+    return Response.json(rows[0]?.payload ?? {});
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const existingDaily = await sql<{ id: string }>("select id from backups where kind = 'daily' and created_at::date = $1::date limit 1", [today]);
+  if (!existingDaily[0]) {
+    await sql("insert into backups (id, kind, payload) values ($1,'daily',$2::jsonb)", [`BAK-D-${today}`, JSON.stringify(await snapshot())]);
+  }
+  const backups = await sql<{ id: string; created_at: string; kind: string }>("select id, created_at, kind from backups order by created_at desc limit 20");
+  return Response.json({
+    budget: await getBudgetSettings(),
+    backups,
+    team: { role: "Owner", email: identity.email },
+  });
+}
+
+export async function POST(request: Request) {
+  const identity = await requireStaff(request);
+  if (identity instanceof Response) return identity;
+  if (identity.stage === "preview") return Response.json({ error: "Preview sessions cannot change owner settings." }, { status: 403 });
+  const body = (await request.json().catch(() => null)) as {
+    action?: string;
+    enabled?: boolean;
+    period?: "week" | "month";
+    amount?: number;
+    pin?: string;
+    backupId?: string;
+    confirm?: string;
+  } | null;
+  if (body?.action === "budget") {
+    const budget = await saveBudgetSettings({
+      enabled: Boolean(body.enabled),
+      period: body.period === "month" ? "month" : "week",
+      amount: Number(body.amount ?? 500),
+    });
+    await writeAudit(identity.email, "budget_updated", `${budget.period} ${budget.amount}`);
+    return Response.json({ budget });
+  }
+  if (body?.action === "pin" && body.pin) {
+    await setOwnerPin(body.pin);
+    await writeAudit(identity.email, "pin_updated", "Owner PIN changed");
+    return Response.json({ budget: await getBudgetSettings() });
+  }
+  if (body?.action === "backup") {
+    const id = `BAK-${Date.now().toString(36)}`;
+    await sql("insert into backups (id, kind, payload) values ($1,$2,$3::jsonb)", [id, "manual", JSON.stringify(await snapshot())]);
+    await writeAudit(identity.email, "backup_created", id);
+    return Response.json({ id });
+  }
+  if (body?.action === "restore" && body.backupId && body.confirm === "RESTORE") {
+    const rows = await sql<{ payload: Record<string, Array<Record<string, unknown>>> | string }>("select payload from backups where id = $1", [body.backupId]);
+    const payload = typeof rows[0]?.payload === "string" ? JSON.parse(rows[0].payload) : rows[0]?.payload;
+    if (!payload) return Response.json({ error: "Backup not found" }, { status: 404 });
+    for (const [table, records] of Object.entries(payload)) {
+      if (!/^[a-z_]+$/.test(table) || !Array.isArray(records)) continue;
+      await sql(`delete from ${table}`);
+      for (const record of records) {
+        const keys = Object.keys(record);
+        if (!keys.length) continue;
+        const columns = keys.map((key) => `"${key.replace(/"/g, "")}"`).join(", ");
+        const placeholders = keys.map((_, index) => `$${index + 1}`).join(", ");
+        const values = keys.map((key) => {
+          const value = record[key];
+          return value !== null && typeof value === "object" ? JSON.stringify(value) : value;
+        });
+        await sql(`insert into ${table} (${columns}) values (${placeholders})`, values);
+      }
+    }
+    await writeAudit(identity.email, "backup_restored", body.backupId);
+    return Response.json({ ok: true, restored: body.backupId });
+  }
+  return Response.json({ error: "Unknown owner action." }, { status: 400 });
+}

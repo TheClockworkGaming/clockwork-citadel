@@ -27,6 +27,8 @@ import { BuylistPanel } from "@/components/BuylistPanel";
 import { InventoryPanel } from "@/components/InventoryPanel";
 import { ReceivingPanel } from "@/components/ReceivingPanel";
 import { TcgplayerPanel } from "@/components/TcgplayerPanel";
+import { DashboardPanel } from "@/components/DashboardPanel";
+import { SettingsPanel } from "@/components/SettingsPanel";
 import { defaultFinish } from "@/lib/printings";
 import { formatMoney, roundMoney } from "@/lib/money";
 import {
@@ -49,7 +51,7 @@ import type {
 } from "@/lib/types";
 import { CONDITIONS, GAMES } from "@/lib/types";
 
-type Tab = "counter" | "sealed" | "slabs" | "labels" | "ledger" | "prices" | "shopify" | "quotes" | "buylist" | "inventory" | "receiving" | "tcgplayer";
+type Tab = "counter" | "sealed" | "slabs" | "labels" | "ledger" | "prices" | "shopify" | "quotes" | "buylist" | "inventory" | "receiving" | "tcgplayer" | "dashboard" | "settings";
 
 type CatalogResponse = {
   catalog: {
@@ -467,8 +469,19 @@ export function CitadelApp() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ payoutMode: payout, customer, lines: chosen }),
       });
-      const json = (await response.json()) as { buy?: BuyRecord; error?: string };
-      if (!response.ok || !json.buy) throw new Error(json.error ?? "Could not complete the buy.");
+      const json = (await response.json()) as { buy?: BuyRecord; error?: string; pinRequired?: boolean };
+      if (json.pinRequired) {
+        const pin = window.prompt("Owner override PIN");
+        if (!pin) throw new Error(json.error ?? "Owner PIN required");
+        const retry = await fetch("/api/buys", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ payoutMode: payout, customer, lines: chosen, overridePin: pin }),
+        });
+        const retryJson = (await retry.json()) as { buy?: BuyRecord; error?: string };
+        if (!retry.ok || !retryJson.buy) throw new Error(retryJson.error ?? "Could not complete the buy.");
+        json.buy = retryJson.buy;
+      } else if (!response.ok || !json.buy) throw new Error(json.error ?? "Could not complete the buy.");
       setLines([]);
       setCustomer(emptyCustomer);
       if (savedQuoteId) {
@@ -598,6 +611,8 @@ export function CitadelApp() {
               ["inventory", "Inventory"],
               ["receiving", "Receiving"],
               ["tcgplayer", "TCGplayer"],
+              ["dashboard", "Dashboard"],
+              ["settings", "Settings"],
             ] as Array<[Tab, string]>
           ).map(([id, label]) => (
             <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
@@ -870,6 +885,8 @@ export function CitadelApp() {
         {tab === "inventory" ? <InventoryPanel /> : null}
         {tab === "receiving" ? <ReceivingPanel /> : null}
         {tab === "tcgplayer" ? <TcgplayerPanel /> : null}
+        {tab === "dashboard" ? <DashboardPanel /> : null}
+        {tab === "settings" ? <SettingsPanel /> : null}
 
         {tab === "ledger" ? (
           <>

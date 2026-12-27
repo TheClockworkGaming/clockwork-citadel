@@ -422,12 +422,12 @@ function QuoteWorkspace({
         <button className="chip" onClick={() => refreshPrices().catch(() => setNotice("Could not refresh prices"))}>Refresh Prices</button>
       </div>
 
-      <div className={view === "grid" ? "quote-grid" : ""}>
+      <div className={view === "grid" ? "quote-grid" : "quote-list"}>
         {lines.map((line) => {
           const payout = line.linePayout ?? "cash";
           const scale = payout === "cash" ? (line.scaleCashEach ?? line.cashEach) : (line.scaleCreditEach ?? line.creditEach);
           return (
-            <article className={view === "grid" ? "panel quote-grid-card" : "quote-line"} key={line.id}>
+            <article className={view === "grid" ? "panel quote-grid-card" : "quote-list-row"} key={line.id}>
               <label className="quote-check">
                 <input type="checkbox" checked={line.accepted !== false} onChange={(e) => setLines(lines.map((item) => item.id === line.id ? { ...item, accepted: e.target.checked } : item))} />
               </label>
@@ -447,7 +447,9 @@ function QuoteWorkspace({
                   }}>
                     {CONDITIONS.map((condition) => <option key={condition} value={condition}>{condition}</option>)}
                   </select>
-                  <span className="pill">{line.prefix && line.finish ? finishLabel(line.prefix, line.finish) : line.finish}</span>
+                  <button className="chip" onClick={() => setLines(lines.map((item) => item.id === line.id ? { ...item, finish: /foil/i.test(item.finish ?? "") && !/non/i.test(item.finish ?? "") ? "Normal" : "Foil" } : item))}>
+                    {line.prefix && line.finish ? finishLabel(line.prefix, line.finish) : line.finish || "Finish"}
+                  </button>
                   <div className="stepper">
                     <button type="button" onClick={() => setLines(lines.map((item) => item.id === line.id ? { ...item, qty: Math.max(1, item.qty - 1) } : item))}>−</button>
                     <span>{line.qty}</span>
@@ -467,12 +469,15 @@ function QuoteWorkspace({
         })}
       </div>
 
-      <div className="price-sync-counts" style={{ marginTop: 12 }}>
+      <div className="quote-sticky-bar">
         <span>{selected.length} of {lines.length} cards selected</span>
         <span>Market {formatMoney(marketTotal)}</span>
-        <span>Cash {formatMoney(cashTotal)} ({cashLines.length})</span>
-        <span>Credit {formatMoney(creditTotal)} ({creditLines.length})</span>
+        <span className="cash-text">Cash {formatMoney(cashTotal)} ({cashLines.length})</span>
+        <span className="credit-text">Credit {formatMoney(creditTotal)} ({creditLines.length})</span>
         <span>Grand {formatMoney(grandTotal)}</span>
+        <button className="btn complete-btn" disabled={!selected.length || busy} onClick={() => acceptSelected()}>
+          {busy ? "Accepting…" : "Accept Selected"}
+        </button>
       </div>
       {agreementRequired ? <p className="warn-text">Cash payout over $200: a Purchase Agreement will generate after intake. Store credit is exempt.</p> : null}
 
@@ -491,9 +496,6 @@ function QuoteWorkspace({
             onBack();
           }}>Delete</button>
         ) : null}
-        <button className="btn complete-btn" disabled={!selected.length || busy} onClick={() => acceptSelected()}>
-          {busy ? "Accepting…" : "Accept Selected"}
-        </button>
       </div>
       <textarea className="field" style={{ marginTop: 8, minHeight: 72 }} placeholder="Import CSV: name,set,condition,qty,finish" value={csv} onChange={(e) => setCsv(e.target.value)} />
       <button className="btn secondary" style={{ marginTop: 8 }} onClick={() => importCsv().catch(() => setNotice("CSV import failed"))}>Import CSV</button>
@@ -511,6 +513,13 @@ function QuoteWorkspace({
           <div className="modal-card" onClick={(event) => event.stopPropagation()}>
             <h2>Intake complete</h2>
             <p>{done.id} · {formatMoney(done.payoutTotal)}</p>
+            <p className={done.shopify?.status === "synced" ? "good-text" : "warn-text"}>
+              {done.shopify?.status === "synced"
+                ? `${done.shopify.products?.filter((product) => product.productId && !product.error).length ?? 0}/${done.lines.length} synced to Shopify POS`
+                : done.shopify?.status === "skipped"
+                  ? "Shopify push skipped"
+                  : `Shopify sync failed: ${done.shopify?.error ?? "retry from Buy History"}`}
+            </p>
             <div className="chip-row">
               <button className="btn" onClick={() => window.print()}>Print DYMO Labels</button>
               <button className="btn secondary" onClick={() => onViewInventory?.()}>View in Inventory</button>

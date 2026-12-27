@@ -1,4 +1,5 @@
 import { barcodeFor, shopifyTags, shopifyTitle, skuFor } from "./catalog-ids";
+import { INVENTORY_LEVEL_QUERY, INVENTORY_SET_MUTATION, inventorySetInput } from "./shopify-inventory";
 import { GAMES, type CardVariant, type Condition } from "./types";
 
 export const SHOPIFY_STORE = "31ihab-hr.myshopify.com";
@@ -356,12 +357,52 @@ async function loadProduct(productId: string): Promise<ShopifyIds & { mediaCount
   };
 }
 
+export async function setShopifyAvailable(inventoryItemId: string, quantity: number, locationId = SHOPIFY_LOCATION_ID): Promise<void> {
+  const activated = (await shopifyGraphql(INVENTORY_ACTIVATE_MUTATION, {
+    inventoryItemId,
+    locationId,
+    available: quantity,
+    idempotencyKey: `citadel-activate-${inventoryItemId}-${locationId}-${quantity}`,
+  })) as { data?: { inventoryActivate?: { userErrors?: Array<{ message?: string }> } } };
+  const activateErrors = activated.data?.inventoryActivate?.userErrors ?? [];
+  if (activateErrors.length && !activateErrors.some((error) => /already|stocked/i.test(error.message ?? ""))) {
+    throw new Error(activateErrors.map((error) => error.message).filter(Boolean).join("; ") || "Shopify inventory activate failed");
+  }
+
+  const set = (await shopifyGraphql(INVENTORY_SET_MUTATION, {
+    input: inventorySetInput({ inventoryItemId, locationId, quantity }),
+    idempotencyKey: `citadel-set-${inventoryItemId}-${locationId}-${quantity}-${Date.now()}`,
+  })) as { data?: { inventorySetQuantities?: { userErrors?: Array<{ message?: string }> } } };
+  const setErrors = set.data?.inventorySetQuantities?.userErrors ?? [];
+  if (setErrors.length) {
+    throw new Error(setErrors.map((error) => error.message).filter(Boolean).join("; ") || "Shopify inventory quantity was not updated");
+  }
+}
+
+export async function readShopifyAvailable(inventoryItemId: string, locationId = SHOPIFY_LOCATION_ID): Promise<number | null> {
+  const json = (await shopifyGraphql(INVENTORY_LEVEL_QUERY, { id: inventoryItemId, locationId })) as {
+    data?: { inventoryItem?: { inventoryLevel?: { quantities?: Array<{ name?: string; quantity?: number }> } | null } };
+  };
+  const qty = json.data?.inventoryItem?.inventoryLevel?.quantities?.find((entry) => entry.name === "available")?.quantity;
+  return qty == null ? null : Number(qty);
+}
+
+export async function draftShopifyProduct(productId: string, inventoryItemId?: string): Promise<void> {
+  if (inventoryItemId) await setShopifyAvailable(inventoryItemId, 0);
+  const status = (await shopifyGraphql(PRODUCT_STATUS_MUTATION, {
+    product: { id: productId, status: "DRAFT" },
+  })) as { data?: { productUpdate?: { userErrors?: Array<{ message?: string }> } } };
+  if (status.data?.productUpdate?.userErrors?.length) {
+    throw new Error(status.data.productUpdate.userErrors.map((error) => error.message).filter(Boolean).join("; ") || "Shopify draft failed");
+  }
+}
+
 async function findDraftProduct(title: string, sku: string): Promise<ShopifyIds | null> {
   const bySku = (await shopifyGraphql(FIND_VARIANT_QUERY, { query: `sku:${sku}` })) as {
     data?: { productVariants?: { nodes?: VariantNode[] } };
   };
   const skuMatch = bySku.data?.productVariants?.nodes?.find(
-    (node) => node.sku === sku && node.product?.status === "DRAFT" && node.product.id && node.id,
+    (node) => node.sku === sku && node.product?.id && node.id && node.product.status !== "ARCHIVED",
   );
   if (skuMatch?.product?.id && skuMatch.id) {
     return {
@@ -530,16 +571,7 @@ export async function publishLineToShopify(line: ShopifyLineInput): Promise<{
   await attachImage(productId, line.variant, mediaCount);
 
   try {
-    const activated = (await shopifyGraphql(INVENTORY_ACTIVATE_MUTATION, {
-      inventoryItemId,
-      locationId: SHOPIFY_LOCATION_ID,
-      available: line.quantity,
-      idempotencyKey: `citadel-${inventoryItemId}-${SHOPIFY_LOCATION_ID}`,
-    })) as { data?: { inventoryActivate?: { userErrors?: Array<{ message?: string }> } } };
-    const activateErrors = activated.data?.inventoryActivate?.userErrors ?? [];
-    if (activateErrors.length && !activateErrors.some((error) => /already/i.test(error.message ?? ""))) {
-      throw new Error(userErrorMessage(activateErrors, "Shopify inventory activate failed"));
-    }
+    await setShopifyAvailable(inventoryItemId, line.quantity);
 
     const status = (await shopifyGraphql(PRODUCT_STATUS_MUTATION, {
       product: { id: productId, status: "ACTIVE" },

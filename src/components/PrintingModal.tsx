@@ -28,6 +28,7 @@ export function PrintingModal({
   onClose,
   onAdd,
   onLogPurchase,
+  onStep,
 }: {
   group: PrintingGroup;
   payout: PayoutMode;
@@ -38,6 +39,7 @@ export function PrintingModal({
   onClose: () => void;
   onAdd: (variant: CardVariant, condition: Condition, qty: number, hotlist: boolean, paidEach?: number, linePayout?: PayoutMode) => void;
   onLogPurchase?: (input: LogPurchaseInput) => void;
+  onStep?: (direction: -1 | 1) => void;
 }) {
   const initialFinish = defaultFinish(group);
   const [finishId, setFinishId] = useState(initialFinish.id);
@@ -111,6 +113,12 @@ export function PrintingModal({
         <button className="modal-close" onClick={onClose} aria-label="Close card details">
           ×
         </button>
+        {onStep ? (
+          <div className="chip-row">
+            <button className="btn secondary" type="button" onClick={() => onStep(-1)} aria-label="Previous printing">←</button>
+            <button className="btn secondary" type="button" onClick={() => onStep(1)} aria-label="Next printing">→</button>
+          </div>
+        ) : null}
         <div className="modal-grid">
           <CardImage src={cardImageSrc(group, true)} alt={`${group.name} card image`} large />
           <div>

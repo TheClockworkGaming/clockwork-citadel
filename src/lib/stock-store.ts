@@ -4,7 +4,7 @@ import { stockFromBuyLine, type StockIntakeInput, type StockSourceType } from ".
 import type { CsvStockRow } from "./inventory-csv";
 import type { PayoutMode } from "./types";
 
-export type StockStatus = "in_stock" | "tcgplayer" | "sold";
+export type StockStatus = "in_stock" | "tcgplayer" | "sold" | "pulled";
 
 export type StockItem = {
   id: string;
@@ -33,6 +33,12 @@ export type StockItem = {
   imageUrl: string;
   lastPricedAt: string | null;
   sourceLineKey: string | null;
+  shopifyProductId: string | null;
+  shopifyVariantId: string | null;
+  shopifyInventoryItemId: string | null;
+  listedAt: string | null;
+  pulledAt: string | null;
+  pullBatchId: string | null;
 };
 
 type StockRow = {
@@ -62,6 +68,12 @@ type StockRow = {
   image_url: string | null;
   last_priced_at: string | Date | null;
   source_line_key: string | null;
+  shopify_product_id: string | null;
+  shopify_variant_id: string | null;
+  shopify_inventory_item_id: string | null;
+  listed_at: string | Date | null;
+  pulled_at: string | Date | null;
+  pull_batch_id: string | null;
 };
 
 function asSourceType(value: string | null | undefined): StockSourceType {
@@ -97,6 +109,12 @@ function toItem(row: StockRow): StockItem {
     imageUrl: row.image_url ?? "",
     lastPricedAt: row.last_priced_at ? new Date(row.last_priced_at).toISOString() : null,
     sourceLineKey: row.source_line_key,
+    shopifyProductId: row.shopify_product_id,
+    shopifyVariantId: row.shopify_variant_id,
+    shopifyInventoryItemId: row.shopify_inventory_item_id,
+    listedAt: row.listed_at ? new Date(row.listed_at).toISOString() : null,
+    pulledAt: row.pulled_at ? new Date(row.pulled_at).toISOString() : null,
+    pullBatchId: row.pull_batch_id,
   };
 }
 
@@ -209,6 +227,46 @@ export async function insertStock(input: StockIntakeInput): Promise<StockItem> {
   );
   const rows = await sql<StockRow>("select * from stock_items where id = $1", [id]);
   return toItem(rows[0]);
+}
+
+export async function citadelAvailableQty(input: { barcode?: string; name: string; finish: string; condition: string }): Promise<number> {
+  const rows = await sql<{ n: string }>(
+    `select coalesce(sum(qty), 0)::text as n from stock_items
+     where status = 'in_stock'
+       and (
+         ($1 <> '' and barcode = $1)
+         or ($1 = '' and lower(name) = lower($2) and lower(finish) = lower($3) and condition = $4)
+       )`,
+    [input.barcode ?? "", input.name, input.finish, input.condition],
+  );
+  return Number(rows[0]?.n ?? 0);
+}
+
+export async function attachShopifyIds(input: {
+  sourceBuyId: string;
+  sourceLineKey: string;
+  productId?: string;
+  variantId?: string;
+  inventoryItemId?: string;
+}): Promise<void> {
+  await sql(
+    `update stock_items set
+      shopify_product_id = coalesce($3, shopify_product_id),
+      shopify_variant_id = coalesce($4, shopify_variant_id),
+      shopify_inventory_item_id = coalesce($5, shopify_inventory_item_id),
+      listed_at = coalesce(listed_at, now())
+     where source_buy_id = $1 and source_line_key = $2`,
+    [input.sourceBuyId, input.sourceLineKey, input.productId ?? null, input.variantId ?? null, input.inventoryItemId ?? null],
+  );
+}
+
+export async function markStockPulled(ids: string[], batchId: string): Promise<void> {
+  for (const id of ids) {
+    await sql(
+      `update stock_items set status = 'pulled', pulled_at = now(), pull_batch_id = $2 where id = $1`,
+      [id, batchId],
+    );
+  }
 }
 
 export async function updateStockStatus(id: string, status: StockStatus, soldPrice?: number): Promise<void> {

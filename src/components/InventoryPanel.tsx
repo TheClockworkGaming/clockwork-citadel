@@ -14,7 +14,7 @@ type StockItem = {
   name: string;
   prefix: string;
   category: string;
-  status: "in_stock" | "tcgplayer" | "sold";
+  status: "in_stock" | "tcgplayer" | "sold" | "pulled";
   qty: number;
   condition: string;
   finish: string;
@@ -114,7 +114,7 @@ export function InventoryPanel({ quoteFilter }: { quoteFilter?: string }) {
         ))}
       </div>
       <div className="chip-row" style={{ marginTop: 8 }}>
-        {[["in_stock", "In Stock"], ["tcgplayer", "Listed / TCGplayer"], ["sold", "Sold"]].map(([value, label]) => (
+        {[["in_stock", "In Stock"], ["tcgplayer", "Listed / TCGplayer"], ["pulled", "Pulled for TCGplayer (Carson)"], ["sold", "Sold"]].map(([value, label]) => (
           <button key={value} className={`chip ${status === value ? "active" : ""}`} onClick={() => setStatus(value)}>{label}</button>
         ))}
       </div>

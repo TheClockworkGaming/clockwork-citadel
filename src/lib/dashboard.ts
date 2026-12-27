@@ -48,9 +48,14 @@ export function unrealizedPercent(unrealized: number, cost: number): number {
   return Math.round((unrealized / cost) * 1000) / 10;
 }
 
-export async function buildDashboard(range: RangeKey, customStart?: string, customEnd?: string) {
+export async function buildDashboard(
+  range: RangeKey,
+  customStart?: string,
+  customEnd?: string,
+  filters: { game?: string; source?: string } = {},
+) {
   const bounds = rangeBounds(range, customStart, customEnd);
-  const [buys, stock, quotes, sales] = await Promise.all([
+  const [allBuys, allStock, quotes, sales] = await Promise.all([
     listAllBuys(),
     listStock(),
     listQuotes(),
@@ -58,6 +63,21 @@ export async function buildDashboard(range: RangeKey, customStart?: string, cust
       "select sale_price, profit, sold_at, stock_id from tcg_sales",
     ),
   ]);
+
+  const game = filters.game && filters.game !== "ALL" ? filters.game : "";
+  const source = filters.source === "quick_buy" || filters.source === "quote" ? filters.source : "";
+  const buys = allBuys.filter((buy) => {
+    if (game && !buy.lines.some((line) => line.prefix === game)) return false;
+    if (!source) return true;
+    const match = allStock.find((item) => item.sourceBuyId === buy.id);
+    if (source === "quick_buy") return !match || match.sourceType === "quick_buy";
+    return match?.sourceType === "quote" || Boolean(match?.sourceQuoteNumber);
+  });
+  const stock = allStock.filter((item) => {
+    if (game && item.prefix !== game) return false;
+    if (source && item.sourceType !== source) return false;
+    return true;
+  });
 
   function period(start: Date, end: Date) {
     const periodBuys = buys.filter((buy) => inRange(buy.createdAt, start, end));
@@ -95,16 +115,36 @@ export async function buildDashboard(range: RangeKey, customStart?: string, cust
 
   const current = period(bounds.start, bounds.end);
   const previous = period(bounds.prevStart, bounds.prevEnd);
-  const openStock = stock.filter((item) => item.status !== "sold");
-  const aging = { "0-7": 0, "8-30": 0, "31-60": 0, "61-90": 0, "90+": 0 };
+  const openStock = stock.filter((item) => item.status === "in_stock" || item.status === "tcgplayer");
+  const aging = { "0-7": 0, "7-30": 0, "30-60": 0, "60-90": 0, "90+": 0 };
   for (const item of openStock) {
     const days = ageDays(item.intakeAt);
     if (days <= 7) aging["0-7"] += item.qty;
-    else if (days <= 30) aging["8-30"] += item.qty;
-    else if (days <= 60) aging["31-60"] += item.qty;
-    else if (days <= 90) aging["61-90"] += item.qty;
+    else if (days <= 30) aging["7-30"] += item.qty;
+    else if (days <= 60) aging["30-60"] += item.qty;
+    else if (days <= 90) aging["60-90"] += item.qty;
     else aging["90+"] += item.qty;
   }
+  const tcgRows = ["MTG", "PKMN", "RB", "LOR", "OP"].map((prefix) => {
+    const rows = openStock.filter((item) => item.prefix === prefix);
+    const invValue = rows.reduce((sum, item) => sum + item.currentMarket * item.qty, 0);
+    const costBasis = rows.reduce((sum, item) => sum + item.costPaid * item.qty, 0);
+    const inStock = rows.reduce((sum, item) => sum + item.qty, 0);
+    const avgDays = inStock ? Math.round(rows.reduce((sum, item) => sum + ageDays(item.intakeAt) * item.qty, 0) / inStock) : 0;
+    return {
+      prefix,
+      inStock,
+      invValue,
+      costBasis,
+      revenue: 0,
+      profit: 0,
+      margin: 0,
+      roi: costBasis ? Math.round(((invValue - costBasis) / costBasis) * 1000) / 10 : 0,
+      turn: 0,
+      sellThrough: 0,
+      avgDays,
+    };
+  });
   const games: Record<string, number> = {};
   for (const item of openStock) games[item.prefix || "Other"] = (games[item.prefix || "Other"] ?? 0) + item.qty;
   const accepted = quotes.filter((quote) => quote.status === "Accepted").length;
@@ -134,6 +174,8 @@ export async function buildDashboard(range: RangeKey, customStart?: string, cust
     },
     aging,
     games,
+    tcgRows,
+    snapshotNote: "Current Stock Snapshot",
     topSales: sales.slice(0, 5).map((sale) => ({
       stockId: sale.stock_id,
       name: stockById.get(sale.stock_id)?.name ?? sale.stock_id,

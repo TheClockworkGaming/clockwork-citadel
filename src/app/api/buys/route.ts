@@ -1,3 +1,4 @@
+import { getDryRun } from "@/lib/app-settings";
 import { writeAudit } from "@/lib/audit";
 import { buyTotals, validateBuyLines } from "@/lib/buy-validate";
 import { budgetCheck, verifyOwnerPin } from "@/lib/owner-guard";
@@ -89,9 +90,13 @@ export async function POST(request: Request) {
     sourceType,
   });
 
-  if (body?.skipShopify) {
+  const dryRun = await getDryRun();
+  if (body?.skipShopify || dryRun) {
     await writeAudit(identity.email, sourceType === "quote" ? "quote_accepted" : "quick_buy", saved.id);
-    return Response.json({ buy: saved, stock }, { headers: { "cache-control": "private, no-store" } });
+    return Response.json(
+      { buy: { ...saved, shopify: { status: "skipped", error: dryRun ? "Dry Run Mode skipped the Shopify push." : "Shopify push skipped." } }, stock, dryRun },
+      { headers: { "cache-control": "private, no-store" } },
+    );
   }
 
   if (!rateLimit(`shopify:${identity.sub}`, 8, 60_000)) {

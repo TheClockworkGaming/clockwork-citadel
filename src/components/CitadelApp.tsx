@@ -22,12 +22,12 @@ import { CardImage } from "@/components/CardImage";
 import { CitadelEmblem } from "@/components/CitadelEmblem";
 import { PriceSyncPanel } from "@/components/PriceSyncPanel";
 import { QuotesPanel } from "@/components/QuotesPanel";
-import { BuylistPanel } from "@/components/BuylistPanel";
 import { InventoryPanel } from "@/components/InventoryPanel";
 import { ReceivingPanel } from "@/components/ReceivingPanel";
-import { TcgplayerPanel } from "@/components/TcgplayerPanel";
 import { DashboardPanel } from "@/components/DashboardPanel";
 import { SettingsPanel } from "@/components/SettingsPanel";
+import { BUILD_BADGE } from "@/lib/build";
+import { formatSyncBadge } from "@/lib/sync-badge";
 import { remainingQuoteLines, selectedQuoteLines } from "@/lib/quote-lifecycle";
 import { defaultFinish } from "@/lib/printings";
 import { formatMoney, roundMoney } from "@/lib/money";
@@ -51,7 +51,8 @@ import type {
 } from "@/lib/types";
 import { CONDITIONS, GAMES } from "@/lib/types";
 
-type Tab = "counter" | "sealed" | "slabs" | "labels" | "ledger" | "prices" | "shopify" | "quotes" | "buylist" | "inventory" | "receiving" | "tcgplayer" | "dashboard" | "settings";
+type Tab = "counter" | "sealed" | "slabs" | "labels" | "quotes" | "inventory" | "dashboard";
+type InventoryView = "stock" | "history" | "receiving" | "prices";
 
 type CatalogResponse = {
   catalog: {
@@ -105,9 +106,13 @@ export function CitadelApp() {
   const [openPrinting, setOpenPrinting] = useState<PrintingGroup | null>(null);
   const [quoteOpen, setQuoteOpen] = useState(false);
   const [syncLabel, setSyncLabel] = useState("Sync: Checking");
+  const [syncLive, setSyncLive] = useState(false);
+  const [inventoryView, setInventoryView] = useState<InventoryView>("stock");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [dryRun, setDryRun] = useState(false);
   const [quickLog, setQuickLog] = useState(false);
   const [quickPayout, setQuickPayout] = useState<PayoutMode>("cash");
-  const [toast, setToast] = useState<{ buyId: string; printLabel: boolean } | null>(null);
+  const [toast, setToast] = useState<{ buyId: string; printLabel: boolean; shopify: string } | null>(null);
   const [completion, setCompletion] = useState<BuyRecord | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
   const [news, setNews] = useState<Array<{ title: string; url: string }>>([]);
@@ -139,24 +144,33 @@ export function CitadelApp() {
         setNewsNote(json.note ?? "");
       })
       .catch(() => setNewsNote("Market news is unavailable right now."));
-    fetch("/api/shopify/reprice")
+    const refreshSync = () => {
+      fetch("/api/shopify/reprice")
+        .then(async (response) => {
+          const json = (await response.json()) as { latest?: { status?: string; finishedAt?: string | null; startedAt?: string | null } | null };
+          if (!response.ok) throw new Error("sync");
+          const badge = formatSyncBadge(json.latest ?? null);
+          setSyncLabel(badge.label);
+          setSyncLive(badge.live);
+        })
+        .catch(() => setSyncLabel("Sync: Unavailable"));
+    };
+    refreshSync();
+    const timer = window.setInterval(refreshSync, 30_000);
+    fetch("/api/settings")
       .then((response) => response.json())
-      .then((json: { latest?: { status?: string } | null }) => {
-        if (!json.latest) setSyncLabel("Sync: Not run");
-        else if (json.latest.status === "ok") setSyncLabel("Sync: Live");
-        else if (json.latest.status === "partial") setSyncLabel("Sync: Partial");
-        else setSyncLabel("Sync: Failed");
-      })
-      .catch(() => setSyncLabel("Sync: Unavailable"));
+      .then((json: { dryRun?: boolean }) => setDryRun(Boolean(json.dryRun)))
+      .catch(() => undefined);
+    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
-    if (tab !== "ledger" && tab !== "shopify") return;
+    if (tab !== "inventory" || inventoryView !== "history") return;
     fetch("/api/ledger")
       .then((r) => r.json())
       .then((json: { buys: BuyRecord[] }) => setLedger(json.buys ?? []))
       .catch(() => setLedger([]));
-  }, [tab]);
+  }, [tab, inventoryView]);
 
   const variants = useMemo(() => searchHits ?? [], [searchHits]);
   const filtered = variants;
@@ -480,7 +494,7 @@ export function CitadelApp() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
     });
-    const json = (await response.json()) as { buy?: BuyRecord; error?: string; pinRequired?: boolean };
+      const json = (await response.json()) as { buy?: BuyRecord; error?: string; pinRequired?: boolean; dryRun?: boolean };
     if (json.pinRequired) {
       const pin = window.prompt("Owner override PIN");
       if (!pin) throw new Error(json.error ?? "Owner PIN required");
@@ -623,7 +637,14 @@ export function CitadelApp() {
       searchRef.current?.focus();
       setOpenPrinting(null);
       await load();
-      setToast({ buyId: buy.id, printLabel: input.printLabel !== false });
+      const synced = buy.shopify?.products?.filter((product) => product.productId && !product.error).length ?? 0;
+      const total = buy.lines.length;
+      const shopify = buy.shopify?.status === "synced"
+        ? `${synced}/${total} synced to Shopify POS`
+        : buy.shopify?.status === "skipped"
+          ? "Shopify push skipped"
+          : `Shopify sync failed: ${buy.shopify?.error ?? "retry from Buy History"}`;
+      setToast({ buyId: buy.id, printLabel: input.printLabel !== false, shopify });
       if (buy.agreementRequired || buy.ownerApproval) setCompletion(buy);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Quick Buy failed");
@@ -719,22 +740,16 @@ export function CitadelApp() {
           <div className="brand-mark">
             <strong>THE CLOCKWORK</strong>
             <span>CITADEL</span>
+            <em className="build-badge">{BUILD_BADGE}</em>
           </div>
         </div>
         <nav className="top-nav" aria-label="Citadel sections">
           {(
             [
               ["counter", "Counter"],
-              ["ledger", "Ledger"],
-              ["prices", "Prices"],
-              ["shopify", "Shopify"],
               ["quotes", "Quotes"],
-              ["buylist", "Buylist"],
               ["inventory", "Inventory"],
-              ["receiving", "Receiving"],
-              ["tcgplayer", "TCGplayer"],
               ["dashboard", "Dashboard"],
-              ["settings", "Settings"],
             ] as Array<[Tab, string]>
           ).map(([id, label]) => (
             <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
@@ -744,13 +759,15 @@ export function CitadelApp() {
         </nav>
         <div className="top-status">
           <span>
-            <i className={`status-dot ${syncLabel === "Sync: Live" ? "" : "off"}`} />
+            <i className={`status-dot ${syncLive ? "" : "off"}`} />
             {syncLabel}
           </span>
           <span>
             <i className={`status-dot ${shopifyConnected ? "" : "off"}`} />
             {shopifyConnected ? "Shopify: Connected" : "Shopify: Not connected"}
           </span>
+          {dryRun ? <span className="badge warn">Dry Run</span> : null}
+          <button className="gear-btn" aria-label="Settings" onClick={() => setSettingsOpen(true)}>⚙</button>
         </div>
       </header>
 
@@ -988,8 +1005,6 @@ export function CitadelApp() {
           </section>
         ) : null}
 
-        {tab === "prices" ? <PriceSyncPanel /> : null}
-
         {tab === "quotes" ? (
           <QuotesPanel
             onOpen={(quote) => {
@@ -1004,16 +1019,17 @@ export function CitadelApp() {
           />
         ) : null}
 
-        {tab === "buylist" ? <BuylistPanel /> : null}
-        {tab === "inventory" ? <InventoryPanel /> : null}
-        {tab === "receiving" ? <ReceivingPanel /> : null}
-        {tab === "tcgplayer" ? <TcgplayerPanel /> : null}
-        {tab === "dashboard" ? <DashboardPanel /> : null}
-        {tab === "settings" ? <SettingsPanel /> : null}
-
-        {tab === "ledger" ? (
+        {tab === "inventory" ? (
           <>
-          <PriceSyncPanel />
+            <div className="chip-row" style={{ padding: "12px 16px 0" }}>
+              {([["stock", "Stock"], ["history", "Buy History"], ["receiving", "Receiving"], ["prices", "Price Sync"]] as Array<[InventoryView, string]>).map(([id, label]) => (
+                <button key={id} className={`chip ${inventoryView === id ? "active" : ""}`} onClick={() => setInventoryView(id)}>{label}</button>
+              ))}
+            </div>
+            {inventoryView === "stock" ? <InventoryPanel /> : null}
+            {inventoryView === "receiving" ? <ReceivingPanel /> : null}
+            {inventoryView === "prices" ? <PriceSyncPanel /> : null}
+            {inventoryView === "history" ? (
           <section className="panel" style={{ marginTop: 14 }}>
             <h2 style={{ marginTop: 0 }}>Cash ledger</h2>
             {ledger.length === 0 ? <p className="muted">No completed buys yet. Finish a quote on the Counter tab.</p> : null}
@@ -1043,13 +1059,17 @@ export function CitadelApp() {
               </div>
             ))}
           </section>
+            ) : null}
           </>
         ) : null}
+        {tab === "dashboard" ? <DashboardPanel /> : null}
 
-        {tab === "shopify" ? (
-          <>
-          <PriceSyncPanel />
-          <section className="panel" style={{ marginTop: 14 }}>
+        {settingsOpen ? (
+          <div className="modal-backdrop no-print" onClick={() => setSettingsOpen(false)}>
+            <div className="modal-card settings-drawer" onClick={(event) => event.stopPropagation()}>
+              <button className="modal-close" onClick={() => setSettingsOpen(false)} aria-label="Close settings">×</button>
+              <SettingsPanel dryRun={dryRun} onDryRun={setDryRun} shopifyConnected={shopifyConnected} />
+              <section className="panel" style={{ marginTop: 14 }}>
             <h2 style={{ marginTop: 0 }}>Shopify POS intake</h2>
             <p className="muted">
               Store 31ihab-hr.myshopify.com · Location Clockwork Gaming · publish only to Point of Sale. Online Store and Shop stay off.
@@ -1117,8 +1137,9 @@ export function CitadelApp() {
                 {shopifyPreview}
               </pre>
             ) : null}
-          </section>
-          </>
+              </section>
+            </div>
+          </div>
         ) : null}
 
         {tab === "counter" ? (
@@ -1181,12 +1202,21 @@ export function CitadelApp() {
           onClose={() => setOpenPrinting(null)}
           onAdd={(variant, nextCondition, qty, hotlist, paidEach, linePayout) => addSingle(variant, nextCondition, qty, hotlist, paidEach, linePayout)}
           onLogPurchase={(input: LogPurchaseInput) => logPurchase(input)}
+          onStep={(direction) => {
+            const groups = groupPrintings(filtered);
+            const index = groups.findIndex((group) => group.key === openPrinting.key);
+            const next = groups[index + direction];
+            if (next) setOpenPrinting(next);
+          }}
         />
       ) : null}
 
       {toast ? (
         <div className="quick-toast no-print" role="status">
-          <span>Quick Buy {toast.buyId} logged.</span>
+          <span>Quick Buy {toast.buyId} logged. {toast.shopify}</span>
+          {toast.shopify.startsWith("Shopify sync failed") ? (
+            <button className="btn secondary" onClick={() => { setTab("inventory"); setInventoryView("history"); setToast(null); }}>Retry Shopify Sync</button>
+          ) : null}
           {toast.printLabel ? <button className="btn secondary" onClick={() => { setTab("labels"); setToast(null); }}>Print DYMO Label</button> : null}
           <button className="btn secondary" onClick={() => { setTab("inventory"); setToast(null); }}>View in Inventory</button>
           <button className="icon-btn" onClick={() => setToast(null)}>✕</button>

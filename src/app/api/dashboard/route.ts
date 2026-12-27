@@ -12,7 +12,12 @@ export async function GET(request: Request) {
   if (identity instanceof Response) return identity;
   const url = new URL(request.url);
   const range = (url.searchParams.get("range") ?? "30d") as RangeKey;
-  const dashboard = await buildDashboard(RANGES.includes(range) ? range : "30d", url.searchParams.get("start") ?? undefined, url.searchParams.get("end") ?? undefined);
+  const dashboard = await buildDashboard(
+    RANGES.includes(range) ? range : "month",
+    url.searchParams.get("start") ?? undefined,
+    url.searchParams.get("end") ?? undefined,
+    { game: url.searchParams.get("game") ?? "ALL", source: url.searchParams.get("source") ?? "all" },
+  );
   return Response.json(dashboard, { headers: { "cache-control": "private, no-store" } });
 }
 

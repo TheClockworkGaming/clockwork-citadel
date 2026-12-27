@@ -5,7 +5,15 @@ import { SINGLES_SCALE } from "@/lib/buy-scale";
 
 type Section = "general" | "pricing" | "shopify" | "budget" | "team" | "backups" | "audit";
 
-export function SettingsPanel() {
+export function SettingsPanel({
+  dryRun = false,
+  onDryRun,
+  shopifyConnected = false,
+}: {
+  dryRun?: boolean;
+  onDryRun?: (value: boolean) => void;
+  shopifyConnected?: boolean;
+}) {
   const [section, setSection] = useState<Section>("general");
   const [budget, setBudget] = useState({ enabled: false, period: "week" as "week" | "month", amount: 500, pinSet: false });
   const [pin, setPin] = useState("");
@@ -57,7 +65,23 @@ export function SettingsPanel() {
           <p className="muted">Copy caps: 4x under $20 market, 2x at $20 and up.</p>
         </div>
       ) : null}
-      {section === "shopify" ? <p className="muted">Shopify POS publishing and the 8:00 AM ET price sync stay on the Shopify and Prices tabs.</p> : null}
+      {section === "shopify" ? (
+        <div>
+          <p className="muted">{shopifyConnected ? "Shopify is connected." : "Shopify credentials are not configured on this server."} POS only. Online Store and Shop stay off.</p>
+          <label className="muted" style={{ display: "flex", gap: 8, alignItems: "center", minHeight: 44 }}>
+            <input
+              type="checkbox"
+              checked={dryRun}
+              onChange={async (e) => {
+                const next = e.target.checked;
+                const response = await fetch("/api/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ dryRun: next }) });
+                if (response.ok) onDryRun?.(next);
+              }}
+            />
+            Dry Run Mode (Skip Shopify Push)
+          </label>
+        </div>
+      ) : null}
       {section === "budget" ? (
         <div style={{ marginTop: 12 }}>
           <label className="muted" style={{ display: "flex", gap: 8, alignItems: "center", minHeight: 44 }}>

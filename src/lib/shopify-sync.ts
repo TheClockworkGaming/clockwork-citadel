@@ -1,7 +1,10 @@
 import { resolveVariant } from "./justtcg";
+import { barcodeFor } from "./catalog-ids";
 import { publishLineToShopify, ShopifyPublishError, shopifyMode } from "./shopify";
+import { attachShopifyIds, citadelAvailableQty } from "./stock-store";
 import { updateBuyShopify } from "./store";
-import type { BuyRecord, CardVariant, Condition, ShopifySyncState } from "./types";
+import type { Condition } from "./types";
+import type { BuyRecord, CardVariant, ShopifySyncState } from "./types";
 
 function lineCost(buy: BuyRecord, line: BuyRecord["lines"][number]): number {
   return buy.payoutMode === "cash" ? Number(line.cashEach) : Number(line.creditEach);
@@ -62,12 +65,19 @@ export async function syncBuyToShopify(buy: BuyRecord): Promise<BuyRecord> {
       continue;
     }
     try {
+      const barcode = barcodeFor(variant.prefix, variant.tcgId, variant.finish);
+      const citadelQty = await citadelAvailableQty({
+        barcode,
+        name: variant.name,
+        finish: variant.finish,
+        condition: line.condition,
+      });
       const published = await publishLineToShopify({
         variant,
         condition: line.condition as Condition,
         retailPrice: line.market,
         cost: lineCost(buy, line),
-        quantity: line.qty,
+        quantity: Math.max(line.qty, citadelQty),
         distributor: buy.payoutMode === "credit" ? "Trade-In" : "Buylist",
         existing: {
           productId: prior?.productId,
@@ -87,6 +97,13 @@ export async function syncBuyToShopify(buy: BuyRecord): Promise<BuyRecord> {
           else products.push(progress);
           await updateBuyShopify(buy.id, { status: "pending", products: [...products] });
         },
+      });
+      await attachShopifyIds({
+        sourceBuyId: buy.id,
+        sourceLineKey: line.id,
+        productId: published.result?.productId,
+        variantId: published.result?.variantId,
+        inventoryItemId: published.result?.inventoryItemId,
       });
       const finished = {
         lineId: line.id,

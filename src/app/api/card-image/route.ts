@@ -1,9 +1,12 @@
 import { resolveCardImage } from "@/lib/card-image";
+import { requireStaff } from "@/lib/staff-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
+  const identity = await requireStaff(request);
+  if (identity instanceof Response) return identity;
   const url = new URL(request.url);
   const name = (url.searchParams.get("name") ?? "").slice(0, 120);
   const setName = (url.searchParams.get("setName") ?? "").slice(0, 120);

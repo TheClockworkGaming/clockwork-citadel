@@ -1,4 +1,5 @@
 import { resolveVariant } from "@/lib/justtcg";
+import { rateLimit, requireStaff } from "@/lib/staff-auth";
 import { publishLineToShopify } from "@/lib/shopify";
 import { CONDITIONS, type Condition } from "@/lib/types";
 
@@ -6,6 +7,14 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
+  const identity = await requireStaff(request);
+  if (identity instanceof Response) return identity;
+  if (identity.stage === "preview") {
+    return Response.json({ error: "Preview sessions cannot publish to Shopify." }, { status: 403 });
+  }
+  if (!rateLimit(`shopify:${identity.sub}`, 8, 60_000)) {
+    return Response.json({ error: "Shopify publish is rate limited." }, { status: 429 });
+  }
   const body = (await request.json().catch(() => null)) as {
     variantId?: string;
     condition?: Condition;

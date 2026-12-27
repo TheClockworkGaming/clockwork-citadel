@@ -2,11 +2,14 @@ import { getCatalog } from "@/lib/justtcg";
 import { getInventory, getNewSetPause, getSealedInventory } from "@/lib/store";
 import { SAMPLE_SEALED, SAMPLE_SLABS } from "@/lib/sample-catalog";
 import { shopifyMode } from "@/lib/shopify";
+import { requireStaff } from "@/lib/staff-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const identity = await requireStaff(request);
+  if (identity instanceof Response) return identity;
   const [catalog, inventory, sealedInventory, newSetPause] = await Promise.all([
     getCatalog(),
     getInventory(),

@@ -1,4 +1,5 @@
 import { resolveVariant } from "@/lib/justtcg";
+import { requireStaff } from "@/lib/staff-auth";
 import { buildShopifyPreview } from "@/lib/shopify";
 import type { Condition } from "@/lib/types";
 import { CONDITIONS } from "@/lib/types";
@@ -7,6 +8,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
+  const identity = await requireStaff(request);
+  if (identity instanceof Response) return identity;
   const body = (await request.json().catch(() => null)) as {
     variantId?: string;
     condition?: Condition;

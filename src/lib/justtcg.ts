@@ -119,6 +119,93 @@ async function justTcgGet(path: string): Promise<unknown> {
   return response.json();
 }
 
+async function justTcgPost(path: string, body: unknown): Promise<unknown> {
+  const response = await fetch(`${JUSTTCG_BASE}${path}`, {
+    method: "POST",
+    headers: { "x-api-key": apiKey(), "content-type": "application/json" },
+    cache: "no-store",
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    throw new Error(`JustTCG request failed (${response.status})`);
+  }
+  return response.json();
+}
+
+const CONDITION_NAMES: Record<string, string[]> = {
+  NM: ["nm", "near mint"],
+  LP: ["lp", "lightly played"],
+  MP: ["mp", "moderately played"],
+  HP: ["hp", "heavily played"],
+  DMG: ["dmg", "damaged"],
+};
+
+function conditionMatches(actual: string | undefined, wanted: string): boolean {
+  const value = (actual ?? "").trim().toLowerCase();
+  return (CONDITION_NAMES[wanted] ?? [wanted.toLowerCase()]).includes(value);
+}
+
+function printingMatches(actual: string | undefined, wanted: string): boolean {
+  return (actual ?? "Normal").trim().toLowerCase() === wanted.trim().toLowerCase();
+}
+
+export type FreshPriceRequest = {
+  key: string;
+  tcgplayerId?: string;
+  name?: string;
+  setName?: string;
+  number?: string;
+  finish: string;
+  condition: string;
+  prefix?: GamePrefix;
+};
+
+export async function fetchFreshMarketPrices(requests: FreshPriceRequest[]): Promise<Map<string, number | null>> {
+  const prices = new Map<string, number | null>();
+  if (!justTcgConfigured() || requests.length === 0) {
+    for (const request of requests) prices.set(request.key, null);
+    return prices;
+  }
+
+  for (let index = 0; index < requests.length; index += 20) {
+    const batch = requests.slice(index, index + 20);
+    const body = batch
+      .filter((request) => request.tcgplayerId && /^\d{1,12}$/.test(request.tcgplayerId))
+      .map((request) => ({
+        tcgplayerId: request.tcgplayerId,
+        printing: request.finish,
+        condition: request.condition,
+      }));
+    let cards: JustTcgCard[] = [];
+    if (body.length) {
+      try {
+        const json = (await justTcgPost("/cards", body)) as { data?: JustTcgCard[] };
+        cards = json.data ?? [];
+      } catch {
+        cards = [];
+      }
+    }
+    for (const request of batch) {
+      const card =
+        cards.find((entry) => String(entry.tcgplayerId ?? entry.tcgplayer_id ?? "") === request.tcgplayerId) ??
+        cards.find(
+          (entry) =>
+            (entry.name ?? "").toLowerCase() === (request.name ?? "").toLowerCase() &&
+            (!request.number || String(entry.number ?? "") === request.number),
+        );
+      const variant = card?.variants?.find(
+        (entry) =>
+          isEnglishLanguage(entry.language) &&
+          printingMatches(entry.printing, request.finish) &&
+          conditionMatches(entry.condition, request.condition),
+      );
+      const price = Number(variant?.price);
+      prices.set(request.key, Number.isFinite(price) && price > 0 ? price : null);
+    }
+  }
+  return prices;
+}
+
 async function resolveGameId(prefix: GamePrefix): Promise<string> {
   if (memory.citadelGameIds?.[prefix]) return memory.citadelGameIds[prefix];
   try {

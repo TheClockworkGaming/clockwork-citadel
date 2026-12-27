@@ -20,6 +20,7 @@ import {
 import { barcodeFor, shopifyTitle, skuFor } from "@/lib/catalog-ids";
 import { cardImageSrc, finishLabel, groupPrintings, type PrintingGroup } from "@/lib/printings";
 import { CardImage } from "@/components/CardImage";
+import { PriceSyncPanel } from "@/components/PriceSyncPanel";
 import { formatMoney, roundMoney } from "@/lib/money";
 import {
   resetLinePrice,
@@ -41,7 +42,7 @@ import type {
 } from "@/lib/types";
 import { CONDITIONS, GAME_PREFIXES, GAMES } from "@/lib/types";
 
-type Tab = "counter" | "sealed" | "slabs" | "labels" | "ledger" | "shopify";
+type Tab = "counter" | "sealed" | "slabs" | "labels" | "ledger" | "prices" | "shopify";
 
 type CatalogResponse = {
   catalog: {
@@ -424,6 +425,7 @@ export function CitadelApp() {
             ["slabs", "Slabs"],
             ["labels", "Labels"],
             ["ledger", "Ledger"],
+            ["prices", "Prices"],
             ["shopify", "Shopify"],
           ] as Array<[Tab, string]>
         ).map(([id, label]) => (
@@ -656,8 +658,12 @@ export function CitadelApp() {
           </section>
         ) : null}
 
+        {tab === "prices" ? <PriceSyncPanel /> : null}
+
         {tab === "ledger" ? (
-          <section className="panel">
+          <>
+          <PriceSyncPanel />
+          <section className="panel" style={{ marginTop: 14 }}>
             <h2 style={{ marginTop: 0 }}>Cash ledger</h2>
             {ledger.length === 0 ? <p className="muted">No completed buys yet. Finish a quote on the Counter tab.</p> : null}
             {ledger.map((buy) => (
@@ -686,10 +692,13 @@ export function CitadelApp() {
               </div>
             ))}
           </section>
+          </>
         ) : null}
 
         {tab === "shopify" ? (
-          <section className="panel">
+          <>
+          <PriceSyncPanel />
+          <section className="panel" style={{ marginTop: 14 }}>
             <h2 style={{ marginTop: 0 }}>Shopify POS intake</h2>
             <p className="muted">
               Store 31ihab-hr.myshopify.com · Location Clockwork Gaming · publish only to Point of Sale. Online Store and Shop stay off.
@@ -758,6 +767,7 @@ export function CitadelApp() {
               </pre>
             ) : null}
           </section>
+          </>
         ) : null}
 
         {tab === "counter" ? (

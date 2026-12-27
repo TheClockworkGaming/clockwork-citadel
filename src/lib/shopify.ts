@@ -291,7 +291,7 @@ async function getAccessToken(): Promise<string> {
   return json.access_token;
 }
 
-async function shopifyGraphql(query: string, variables: Record<string, unknown>): Promise<unknown> {
+export async function shopifyGraphql(query: string, variables: Record<string, unknown>): Promise<unknown> {
   const token = await getAccessToken();
   const response = await fetch(`https://${SHOPIFY_STORE}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`, {
     method: "POST",

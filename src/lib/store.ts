@@ -120,6 +120,16 @@ function toBuy(row: BuyRow): BuyRecord {
   };
 }
 
+export async function listAllBuys(): Promise<BuyRecord[]> {
+  const rows = await sql<BuyRow>(
+    `select id, created_at, payout_mode, payout_total, cash_total, credit_total,
+            customer_name, customer_phone, customer_email, under_18, owner_approval,
+            agreement_required, payload
+     from buys order by created_at desc`,
+  );
+  return rows.map(toBuy);
+}
+
 export async function listBuys(): Promise<BuyRecord[]> {
   const rows = await sql<BuyRow>(
     `select id, created_at, payout_mode, payout_total, cash_total, credit_total,

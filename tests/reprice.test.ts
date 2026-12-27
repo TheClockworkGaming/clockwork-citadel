@@ -1,0 +1,163 @@
+import { describe, expect, it } from "vitest";
+import {
+  pricesDiffer,
+  runPriceSync,
+  scheduledRepriceDue,
+  trackedSinglesFromBuys,
+  usableMarketPrice,
+  type LiveVariantState,
+  type PriceSyncRun,
+  type RepriceDeps,
+  type TrackedSingle,
+} from "../src/lib/reprice";
+import type { BuyRecord } from "../src/lib/types";
+
+function tracked(overrides: Partial<TrackedSingle> = {}): TrackedSingle {
+  return {
+    title: "Sheoldred, the Apocalypse",
+    productId: "gid://shopify/Product/1",
+    variantId: "gid://shopify/ProductVariant/1",
+    finish: "Foil",
+    condition: "NM",
+    tcgplayerId: "123",
+    name: "Sheoldred, the Apocalypse",
+    ...overrides,
+  };
+}
+
+function live(overrides: Partial<LiveVariantState> = {}): LiveVariantState {
+  return {
+    variantId: "gid://shopify/ProductVariant/1",
+    productId: "gid://shopify/Product/1",
+    title: "Sheoldred, the Apocalypse",
+    status: "ACTIVE",
+    price: 40,
+    inventoryQuantity: 2,
+    ...overrides,
+  };
+}
+
+function deps(input: {
+  tracked?: TrackedSingle[];
+  live?: Array<LiveVariantState | null>;
+  prices?: Map<string, number | null>;
+  updates?: Array<{ variantId: string; price: number }>;
+  runs?: PriceSyncRun[];
+}): RepriceDeps {
+  const updates = input.updates ?? [];
+  const runs = input.runs ?? [];
+  return {
+    listTracked: async () => input.tracked ?? [tracked()],
+    readVariants: async () => input.live ?? [live()],
+    fetchPrices: async () => input.prices ?? new Map([["gid://shopify/ProductVariant/1", 44.5]]),
+    updatePrice: async (_productId, variantId, price) => {
+      updates.push({ variantId, price });
+    },
+    saveRun: async (run) => {
+      runs.push(run);
+    },
+    now: () => new Date("2026-12-27T15:00:00.000Z"),
+  };
+}
+
+describe("Shopify price sync", () => {
+  it("skips sold-out variants without fetching a new price", async () => {
+    const updates: Array<{ variantId: string; price: number }> = [];
+    let fetched = 0;
+    const runs: PriceSyncRun[] = [];
+    const run = await runPriceSync("manual", {
+      ...deps({ live: [live({ inventoryQuantity: 0 })], updates, runs }),
+      fetchPrices: async () => {
+        fetched += 1;
+        return new Map();
+      },
+    });
+    expect(fetched).toBe(0);
+    expect(updates).toEqual([]);
+    expect(run.skippedOutOfStockCount).toBe(1);
+    expect(run.updatedCount).toBe(0);
+    expect(runs).toHaveLength(1);
+  });
+
+  it("leaves unchanged prices alone", async () => {
+    const updates: Array<{ variantId: string; price: number }> = [];
+    const run = await runPriceSync(
+      "manual",
+      deps({
+        live: [live({ price: 44.5 })],
+        prices: new Map([["gid://shopify/ProductVariant/1", 44.5]]),
+        updates,
+      }),
+    );
+    expect(updates).toEqual([]);
+    expect(run.unchangedCount).toBe(1);
+    expect(pricesDiffer(44.5, 44.5)).toBe(false);
+  });
+
+  it("does not overwrite Shopify when JustTCG price is missing or zero", async () => {
+    expect(usableMarketPrice(0)).toBeNull();
+    expect(usableMarketPrice(Number.NaN)).toBeNull();
+    expect(usableMarketPrice(null)).toBeNull();
+    const updates: Array<{ variantId: string; price: number }> = [];
+    const run = await runPriceSync(
+      "manual",
+      deps({
+        prices: new Map([["gid://shopify/ProductVariant/1", 0]]),
+        updates,
+      }),
+    );
+    expect(updates).toEqual([]);
+    expect(run.errorCount).toBe(1);
+    expect(run.errors[0]?.message).toMatch(/left unchanged/);
+    expect(run.status).toBe("failed");
+  });
+
+  it("updates a changed in-stock price and records the run", async () => {
+    const updates: Array<{ variantId: string; price: number }> = [];
+    const runs: PriceSyncRun[] = [];
+    const run = await runPriceSync("scheduled", deps({ updates, runs }));
+    expect(updates).toEqual([{ variantId: "gid://shopify/ProductVariant/1", price: 44.5 }]);
+    expect(run.updatedCount).toBe(1);
+    expect(run.changes[0]).toMatchObject({ oldPrice: 40, newPrice: 44.5 });
+    expect(run.trigger).toBe("scheduled");
+    expect(runs[0]?.status).toBe("ok");
+  });
+
+  it("deduplicates synced variants and treats 8 AM ET as the daily window", () => {
+    const buy = {
+      id: "CWBUY-1",
+      lines: [{ id: "line-1", kind: "single", variantId: "MTG-123-FOIL", finish: "Foil", condition: "NM" }],
+      shopify: {
+        status: "synced",
+        products: [
+          { lineId: "line-1", title: "Sheoldred", productId: "gid://shopify/Product/1", variantId: "gid://shopify/ProductVariant/1" },
+          { lineId: "line-1", title: "Sheoldred", productId: "gid://shopify/Product/1", variantId: "gid://shopify/ProductVariant/1" },
+        ],
+      },
+    } as unknown as BuyRecord;
+    expect(trackedSinglesFromBuys([buy, buy])).toHaveLength(1);
+
+    const before = new Date("2026-12-27T12:30:00.000Z"); // 7:30 AM ET
+    const after = new Date("2026-12-27T13:30:00.000Z"); // 8:30 AM ET
+    expect(scheduledRepriceDue(before, [])).toBe(false);
+    expect(scheduledRepriceDue(after, [])).toBe(true);
+    expect(
+      scheduledRepriceDue(after, [
+        {
+          id: "reprice-1",
+          startedAt: after.toISOString(),
+          finishedAt: after.toISOString(),
+          trigger: "scheduled",
+          status: "ok",
+          checkedCount: 1,
+          updatedCount: 0,
+          unchangedCount: 1,
+          skippedOutOfStockCount: 0,
+          errorCount: 0,
+          changes: [],
+          errors: [],
+        },
+      ]),
+    ).toBe(false);
+  });
+});

@@ -99,6 +99,7 @@ button {
 .badge.live { color: var(--good); border-color: #2f6a4a; }
 .badge.warn { color: var(--warn); border-color: #8a6a1d; }
 .badge.bad { color: var(--bad); border-color: #8a3b32; }
+.badge { white-space: nowrap; }
 
 .citadel-main {
   flex: 1;
@@ -114,7 +115,7 @@ button {
   bottom: 0;
   z-index: 30;
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(7, 1fr);
   gap: 4px;
   padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
   border-top: 1px solid var(--line);
@@ -153,7 +154,7 @@ button {
   .citadel-main { padding-bottom: 32px; }
   .nav-bar {
     position: static;
-    grid-template-columns: repeat(6, auto);
+    grid-template-columns: repeat(7, auto);
     justify-content: start;
     gap: 8px;
     border-top: 0;
@@ -211,6 +212,32 @@ button {
 .warn-text { color: var(--warn); }
 .bad-text { color: var(--bad); }
 .good-text { color: var(--good); }
+
+.price-sync-panel { margin-bottom: 14px; }
+.price-sync-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+.price-sync-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 12px;
+}
+.price-sync-counts span {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 10px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.price-sync-log {
+  margin-top: 10px;
+  max-height: 280px;
+  overflow: auto;
+}
 
 .chip-row {
   display: flex;

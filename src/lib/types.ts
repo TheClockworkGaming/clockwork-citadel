@@ -160,5 +160,12 @@ export type BuyRecord = {
 export type ShopifySyncState = {
   status: "pending" | "synced" | "failed" | "skipped";
   error?: string;
-  products?: Array<{ lineId: string; title: string; productId?: string; error?: string }>;
+  products?: Array<{
+    lineId: string;
+    title: string;
+    productId?: string;
+    variantId?: string;
+    inventoryItemId?: string;
+    error?: string;
+  }>;
 };

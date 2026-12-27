@@ -15,6 +15,14 @@ import { ENGLISH_ONLY, filterEnglishVariants, isEnglishCard, isEnglishGameId } f
 import { defaultFinish } from "../src/lib/printings";
 import { isSealedOrJumboSingle } from "../src/lib/singles-filter";
 import { resetLinePrice, roundLineTotal, roundQuoteTotal, setLineUnit } from "../src/lib/quote-pricing";
+import {
+  INVENTORY_ACTIVATE_MUTATION,
+  PRODUCT_CREATE_MUTATION,
+  PUBLISH_POS_MUTATION,
+  SHOPIFY_API_VERSION,
+  VARIANT_UPDATE_MUTATION,
+  variantUpdateInput,
+} from "../src/lib/shopify";
 import type { QuoteLine } from "../src/lib/types";
 import { GAME_PREFIXES } from "../src/lib/types";
 
@@ -246,5 +254,30 @@ describe("catalog and Shopify SOP", () => {
     const rounded = roundQuoteTotal([line, { ...line, id: "2", cashEach: 68.77, scaleCashEach: 68.77 }], "cash", "down");
     const total = rounded.reduce((sum, item) => sum + item.cashEach * item.qty, 0);
     expect(Math.round(total)).toBe(91);
+  });
+});
+
+describe("Shopify Admin GraphQL payloads", () => {
+  it("pins a supported API version and sends barcodes plus inventoryItem sku", () => {
+    expect(SHOPIFY_API_VERSION).toBe("2026-10");
+    const input = variantUpdateInput({
+      variantId: "gid://shopify/ProductVariant/1",
+      price: 12.5,
+      barcode: "CW-MTG-1-FOIL",
+      sku: "MTG-1-FOIL-NM",
+      cost: 4.25,
+    });
+    expect(input).toEqual({
+      id: "gid://shopify/ProductVariant/1",
+      price: "12.50",
+      barcodes: [{ value: "CW-MTG-1-FOIL" }],
+      inventoryItem: { sku: "MTG-1-FOIL-NM", cost: "4.25", tracked: true },
+    });
+    expect(input).not.toHaveProperty("barcode");
+    expect(input).not.toHaveProperty("sku");
+    expect(VARIANT_UPDATE_MUTATION).toContain("productVariantsBulkUpdate");
+    expect(PRODUCT_CREATE_MUTATION).toContain("productCreate(product: $product)");
+    expect(INVENTORY_ACTIVATE_MUTATION).toContain("@idempotent(key: $idempotencyKey)");
+    expect(PUBLISH_POS_MUTATION).toContain("publishablePublish");
   });
 });

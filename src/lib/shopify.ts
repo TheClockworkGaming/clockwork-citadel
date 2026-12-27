@@ -2,38 +2,126 @@ import { barcodeFor, shopifyTags, shopifyTitle, skuFor } from "./catalog-ids";
 import { GAMES, type CardVariant, type Condition } from "./types";
 
 export const SHOPIFY_STORE = "31ihab-hr.myshopify.com";
+export const SHOPIFY_API_VERSION = "2026-10";
 export const SHOPIFY_LOCATION_ID = "gid://shopify/Location/88410489030";
 export const SHOPIFY_LOCATION_NAME = "Clockwork Gaming";
 export const SHOPIFY_POS_PUBLICATION = "gid://shopify/Publication/215364403398";
 export const SHOPIFY_ONLINE_STORE_PUBLICATION = "gid://shopify/Publication/215364370630";
 export const SHOPIFY_SHOP_PUBLICATION = "gid://shopify/Publication/215364501702";
 
-export const PRODUCT_SET_MUTATION = `mutation CitadelProductSet($input: ProductSetInput!, $synchronous: Boolean!) {
-  productSet(synchronous: $synchronous, input: $input) {
+export type ShopifyIds = {
+  productId?: string;
+  variantId?: string;
+  inventoryItemId?: string;
+};
+
+export type ShopifyLineInput = {
+  variant: CardVariant;
+  condition: Condition;
+  retailPrice: number;
+  cost: number;
+  quantity: number;
+  distributor: "Buylist" | "Trade-In";
+  existing?: ShopifyIds;
+  onProgress?: (ids: ShopifyIds) => Promise<void> | void;
+};
+
+export type ShopifyPublishResult = {
+  productId: string;
+  variantId: string;
+  inventoryItemId?: string;
+  sku: string;
+  barcode: string;
+};
+
+export type ShopifyPayloadPreview = {
+  mode: "demo" | "live";
+  store: string;
+  apiVersion: string;
+  locationId: string;
+  locationName: string;
+  publications: {
+    pos: string;
+    onlineStore: "off";
+    shop: "off";
+  };
+  steps: Array<{ name: string; query: string; variables: Record<string, unknown> }>;
+};
+
+export class ShopifyPublishError extends Error {
+  productId?: string;
+  variantId?: string;
+  inventoryItemId?: string;
+  constructor(message: string, ids?: ShopifyIds) {
+    super(message);
+    this.productId = ids?.productId;
+    this.variantId = ids?.variantId;
+    this.inventoryItemId = ids?.inventoryItemId;
+  }
+}
+
+function credentialsPresent(): boolean {
+  return Boolean(process.env.SHOPIFY_CLIENT_ID?.trim() && process.env.SHOPIFY_CLIENT_SECRET?.trim());
+}
+
+export function shopifyMode(): "demo" | "live" {
+  return credentialsPresent() ? "live" : "demo";
+}
+
+export function variantUpdateInput(input: {
+  variantId: string;
+  price: number;
+  barcode: string;
+  sku: string;
+  cost: number;
+}): Record<string, unknown> {
+  return {
+    id: input.variantId,
+    price: input.price.toFixed(2),
+    barcodes: [{ value: input.barcode }],
+    inventoryItem: {
+      sku: input.sku,
+      cost: input.cost.toFixed(2),
+      tracked: true,
+    },
+  };
+}
+
+export const PRODUCT_CREATE_MUTATION = `mutation CitadelProductCreate($product: ProductCreateInput!) {
+  productCreate(product: $product) {
     product {
       id
-      title
       status
-      variants(first: 1) {
-        nodes {
-          id
-          sku
-          barcodes(first: 5) { nodes { value type } }
-          inventoryItem {
-            id
-            tracked
-            unitCost { amount }
-          }
-        }
-      }
+      variants(first: 1) { nodes { id inventoryItem { id } } }
     }
     userErrors { field message }
   }
 }`;
 
-export const PRODUCT_ACTIVATE_MUTATION = `mutation CitadelActivate($input: ProductSetInput!, $synchronous: Boolean!) {
-  productSet(synchronous: $synchronous, input: $input) {
+export const VARIANT_UPDATE_MUTATION = `mutation CitadelVariantUpdate($productId: ID!, $variants: [ProductVariantsBulkInput!]!) {
+  productVariantsBulkUpdate(productId: $productId, variants: $variants) {
+    productVariants { id sku inventoryItem { id tracked unitCost { amount } } }
+    userErrors { field message }
+  }
+}`;
+
+export const INVENTORY_ACTIVATE_MUTATION = `mutation CitadelInventoryActivate($inventoryItemId: ID!, $locationId: ID!, $available: Int, $idempotencyKey: String!) {
+  inventoryActivate(inventoryItemId: $inventoryItemId, locationId: $locationId, available: $available) @idempotent(key: $idempotencyKey) {
+    inventoryLevel { id }
+    userErrors { field message }
+  }
+}`;
+
+export const PRODUCT_STATUS_MUTATION = `mutation CitadelProductStatus($product: ProductUpdateInput!) {
+  productUpdate(product: $product) {
     product { id status }
+    userErrors { field message }
+  }
+}`;
+
+export const PRODUCT_MEDIA_MUTATION = `mutation CitadelProductMedia($product: ProductUpdateInput!, $media: [CreateMediaInput!]) {
+  productUpdate(product: $product, media: $media) {
+    product { id }
     userErrors { field message }
   }
 }`;
@@ -45,35 +133,31 @@ export const PUBLISH_POS_MUTATION = `mutation CitadelPublishPos($id: ID!, $input
   }
 }`;
 
-export type ShopifyLineInput = {
-  variant: CardVariant;
-  condition: Condition;
-  retailPrice: number;
-  cost: number;
-  quantity: number;
-  distributor: "Buylist" | "Trade-In";
-};
+export const FIND_VARIANT_QUERY = `query CitadelFindVariant($query: String!) {
+  productVariants(first: 5, query: $query) {
+    nodes { id sku product { id status } inventoryItem { id } }
+  }
+}`;
 
-export type ShopifyPayloadPreview = {
-  mode: "demo" | "live";
-  store: string;
-  locationId: string;
-  locationName: string;
-  publications: {
-    pos: string;
-    onlineStore: "off";
-    shop: "off";
-  };
-  steps: Array<{ name: string; query: string; variables: Record<string, unknown> }>;
-};
+export const FIND_DRAFT_QUERY = `query CitadelFindDraft($query: String!) {
+  products(first: 50, query: $query) {
+    nodes {
+      id
+      title
+      status
+      variants(first: 1) { nodes { id sku inventoryItem { id } } }
+    }
+  }
+}`;
 
-function credentialsPresent(): boolean {
-  return Boolean(process.env.SHOPIFY_CLIENT_ID?.trim() && process.env.SHOPIFY_CLIENT_SECRET?.trim());
-}
-
-export function shopifyMode(): "demo" | "live" {
-  return credentialsPresent() ? "live" : "demo";
-}
+export const PRODUCT_LOOKUP_QUERY = `query CitadelProductLookup($id: ID!) {
+  product(id: $id) {
+    id
+    status
+    mediaCount { count }
+    variants(first: 1) { nodes { id inventoryItem { id } } }
+  }
+}`;
 
 export function buildShopifyPreview(line: ShopifyLineInput): ShopifyPayloadPreview {
   const game = GAMES[line.variant.prefix];
@@ -89,46 +173,10 @@ export function buildShopifyPreview(line: ShopifyLineInput): ShopifyPayloadPrevi
   );
   const tags = shopifyTags(line.variant.prefix, line.variant.finish, line.condition);
 
-  const draftInput = {
-    title,
-    productType: game.productType,
-    vendor: game.vendor,
-    tags,
-    status: "DRAFT",
-    metafields: [
-      {
-        namespace: "custom",
-        key: "distributor",
-        type: "single_line_text_field",
-        value: line.distributor,
-      },
-    ],
-    productOptions: [{ name: "Title", values: [{ name: "Default Title" }] }],
-    variants: [
-      {
-        optionValues: [{ optionName: "Title", name: "Default Title" }],
-        sku,
-        barcodes: [{ value: barcode }],
-        price: line.retailPrice.toFixed(2),
-        inventoryItem: {
-          cost: Number(line.cost.toFixed(2)),
-          tracked: true,
-          sku,
-        },
-        inventoryQuantities: [
-          {
-            locationId: SHOPIFY_LOCATION_ID,
-            name: "available",
-            quantity: line.quantity,
-          },
-        ],
-      },
-    ],
-  };
-
   return {
     mode: shopifyMode(),
     store: SHOPIFY_STORE,
+    apiVersion: SHOPIFY_API_VERSION,
     locationId: SHOPIFY_LOCATION_ID,
     locationName: SHOPIFY_LOCATION_NAME,
     publications: {
@@ -138,20 +186,59 @@ export function buildShopifyPreview(line: ShopifyLineInput): ShopifyPayloadPrevi
     },
     steps: [
       {
-        name: "1. Create draft with inventoryItem.cost and tracked: true",
-        query: PRODUCT_SET_MUTATION,
-        variables: { synchronous: true, input: draftInput },
-      },
-      {
-        name: "2. Set status ACTIVE after cost is stored",
-        query: PRODUCT_ACTIVATE_MUTATION,
+        name: "1. Create draft product",
+        query: PRODUCT_CREATE_MUTATION,
         variables: {
-          synchronous: true,
-          input: { id: "gid://shopify/Product/PENDING", status: "ACTIVE" },
+          product: {
+            title,
+            productType: game.productType,
+            vendor: game.vendor,
+            tags,
+            status: "DRAFT",
+            metafields: [
+              {
+                namespace: "custom",
+                key: "distributor",
+                type: "single_line_text_field",
+                value: line.distributor,
+              },
+            ],
+          },
         },
       },
       {
-        name: "3. Publish only to Point of Sale",
+        name: "2. Set price, barcode, SKU, cost, and tracked inventory",
+        query: VARIANT_UPDATE_MUTATION,
+        variables: {
+          productId: "gid://shopify/Product/PENDING",
+          variants: [
+            variantUpdateInput({
+              variantId: "gid://shopify/ProductVariant/PENDING",
+              price: line.retailPrice,
+              barcode,
+              sku,
+              cost: line.cost,
+            }),
+          ],
+        },
+      },
+      {
+        name: "3. Activate inventory at Clockwork Gaming",
+        query: INVENTORY_ACTIVATE_MUTATION,
+        variables: {
+          inventoryItemId: "gid://shopify/InventoryItem/PENDING",
+          locationId: SHOPIFY_LOCATION_ID,
+          available: line.quantity,
+          idempotencyKey: "citadel-preview",
+        },
+      },
+      {
+        name: "4. Set status ACTIVE",
+        query: PRODUCT_STATUS_MUTATION,
+        variables: { product: { id: "gid://shopify/Product/PENDING", status: "ACTIVE" } },
+      },
+      {
+        name: "5. Publish only to Point of Sale",
         query: PUBLISH_POS_MUTATION,
         variables: {
           id: "gid://shopify/Product/PENDING",
@@ -206,7 +293,7 @@ async function getAccessToken(): Promise<string> {
 
 async function shopifyGraphql(query: string, variables: Record<string, unknown>): Promise<unknown> {
   const token = await getAccessToken();
-  const response = await fetch(`https://${SHOPIFY_STORE}/admin/api/2025-10/graphql.json`, {
+  const response = await fetch(`https://${SHOPIFY_STORE}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -232,42 +319,99 @@ function userErrorMessage(errors: Array<{ message?: string }> | undefined, fallb
   return message || fallback;
 }
 
-export const PRODUCT_CREATE_MUTATION = `mutation CitadelProductCreate($product: ProductCreateInput!) {
-  productCreate(product: $product) {
-    product {
-      id
-      status
-      variants(first: 1) { nodes { id inventoryItem { id } } }
-    }
-    userErrors { field message }
+function publicImageUrl(variant: CardVariant): string | undefined {
+  if (variant.imageUrl?.startsWith("https://")) return variant.imageUrl;
+  if (variant.imageTcgId && /^\d{1,10}$/.test(variant.imageTcgId)) {
+    return `https://tcgplayer-cdn.tcgplayer.com/product/${variant.imageTcgId}_in_400x400.jpg`;
   }
-}`;
+  return undefined;
+}
 
-export const VARIANT_UPDATE_MUTATION = `mutation CitadelVariantUpdate($productId: ID!, $variants: [ProductVariantsBulkInput!]!) {
-  productVariantsBulkUpdate(productId: $productId, variants: $variants) {
-    productVariants { id sku inventoryItem { id tracked unitCost { amount } } }
-    userErrors { field message }
-  }
-}`;
+type VariantNode = {
+  id?: string;
+  sku?: string | null;
+  inventoryItem?: { id?: string };
+  product?: { id?: string; status?: string };
+};
 
-export const INVENTORY_ACTIVATE_MUTATION = `mutation CitadelInventoryActivate($inventoryItemId: ID!, $locationId: ID!, $available: Int) {
-  inventoryActivate(inventoryItemId: $inventoryItemId, locationId: $locationId, available: $available) {
-    inventoryLevel { id }
-    userErrors { field message }
-  }
-}`;
+async function loadProduct(productId: string): Promise<ShopifyIds & { mediaCount: number; status?: string }> {
+  const found = (await shopifyGraphql(PRODUCT_LOOKUP_QUERY, { id: productId })) as {
+    data?: {
+      product?: {
+        id?: string;
+        status?: string;
+        mediaCount?: { count?: number };
+        variants?: { nodes?: VariantNode[] };
+      } | null;
+    };
+  };
+  const product = found.data?.product;
+  const variant = product?.variants?.nodes?.[0];
+  return {
+    productId: product?.id,
+    variantId: variant?.id,
+    inventoryItemId: variant?.inventoryItem?.id,
+    mediaCount: product?.mediaCount?.count ?? 0,
+    status: product?.status,
+  };
+}
 
-export const PRODUCT_STATUS_MUTATION = `mutation CitadelProductStatus($product: ProductUpdateInput!) {
-  productUpdate(product: $product) {
-    product { id status }
-    userErrors { field message }
+async function findDraftProduct(title: string, sku: string): Promise<ShopifyIds | null> {
+  const bySku = (await shopifyGraphql(FIND_VARIANT_QUERY, { query: `sku:${sku}` })) as {
+    data?: { productVariants?: { nodes?: VariantNode[] } };
+  };
+  const skuMatch = bySku.data?.productVariants?.nodes?.find(
+    (node) => node.sku === sku && node.product?.status === "DRAFT" && node.product.id && node.id,
+  );
+  if (skuMatch?.product?.id && skuMatch.id) {
+    return {
+      productId: skuMatch.product.id,
+      variantId: skuMatch.id,
+      inventoryItemId: skuMatch.inventoryItem?.id,
+    };
   }
-}`;
+
+  const drafts = (await shopifyGraphql(FIND_DRAFT_QUERY, { query: "status:draft" })) as {
+    data?: {
+      products?: {
+        nodes?: Array<{
+          id?: string;
+          title?: string;
+          status?: string;
+          variants?: { nodes?: VariantNode[] };
+        }>;
+      };
+    };
+  };
+  const draft = drafts.data?.products?.nodes?.find((node) => node.status === "DRAFT" && node.title === title);
+  const variant = draft?.variants?.nodes?.[0];
+  if (!draft?.id || !variant?.id) return null;
+  if (variant.sku && variant.sku !== sku) return null;
+  return {
+    productId: draft.id,
+    variantId: variant.id,
+    inventoryItemId: variant.inventoryItem?.id,
+  };
+}
+
+async function attachImage(productId: string, variant: CardVariant, mediaCount: number): Promise<void> {
+  if (mediaCount > 0) return;
+  const imageUrl = publicImageUrl(variant);
+  if (!imageUrl) return;
+  try {
+    await shopifyGraphql(PRODUCT_MEDIA_MUTATION, {
+      product: { id: productId },
+      media: [{ originalSource: imageUrl, mediaContentType: "IMAGE", alt: variant.name }],
+    });
+  } catch {
+    // Image attach is optional and must not block the POS push.
+  }
+}
 
 export async function publishLineToShopify(line: ShopifyLineInput): Promise<{
   mode: "demo" | "live";
   preview: ShopifyPayloadPreview;
-  result?: unknown;
+  result?: ShopifyPublishResult;
 }> {
   const preview = buildShopifyPreview(line);
   if (shopifyMode() === "demo") {
@@ -286,90 +430,138 @@ export async function publishLineToShopify(line: ShopifyLineInput): Promise<{
     line.condition,
   );
 
-  const created = (await shopifyGraphql(PRODUCT_CREATE_MUTATION, {
-    product: {
-      title,
-      productType: game.productType,
-      vendor: game.vendor,
-      tags: shopifyTags(line.variant.prefix, line.variant.finish, line.condition),
-      status: "DRAFT",
-      metafields: [
-        {
-          namespace: "custom",
-          key: "distributor",
-          type: "single_line_text_field",
-          value: line.distributor,
-        },
-      ],
-    },
-  })) as {
-    data?: {
-      productCreate?: {
-        product?: { id?: string; variants?: { nodes?: Array<{ id?: string; inventoryItem?: { id?: string } }> } };
-        userErrors?: Array<{ message?: string }>;
-      };
-    };
-  };
-  const product = created.data?.productCreate?.product;
-  const productId = product?.id;
-  const variantId = product?.variants?.nodes?.[0]?.id;
-  let inventoryItemId = product?.variants?.nodes?.[0]?.inventoryItem?.id;
-  if (!productId || !variantId || created.data?.productCreate?.userErrors?.length) {
-    throw new Error(userErrorMessage(created.data?.productCreate?.userErrors, "Shopify productCreate failed"));
+  let productId = line.existing?.productId;
+  let variantId = line.existing?.variantId;
+  let inventoryItemId = line.existing?.inventoryItemId;
+  let mediaCount = 0;
+
+  if (productId) {
+    const loaded = await loadProduct(productId);
+    variantId = variantId ?? loaded.variantId;
+    inventoryItemId = inventoryItemId ?? loaded.inventoryItemId;
+    mediaCount = loaded.mediaCount;
+  } else {
+    const draft = await findDraftProduct(title, sku);
+    if (draft?.productId && draft.variantId) {
+      productId = draft.productId;
+      variantId = draft.variantId;
+      inventoryItemId = draft.inventoryItemId;
+    }
   }
 
-  const updated = (await shopifyGraphql(VARIANT_UPDATE_MUTATION, {
-    productId,
-    variants: [
-      {
-        id: variantId,
-        price: line.retailPrice.toFixed(2),
-        barcodes: [{ value: barcode }],
-        inventoryItem: {
-          sku,
-          cost: Number(line.cost.toFixed(2)),
-          tracked: true,
-        },
+  if (!productId || !variantId) {
+    const created = (await shopifyGraphql(PRODUCT_CREATE_MUTATION, {
+      product: {
+        title,
+        productType: game.productType,
+        vendor: game.vendor,
+        tags: shopifyTags(line.variant.prefix, line.variant.finish, line.condition),
+        status: "DRAFT",
+        metafields: [
+          {
+            namespace: "custom",
+            key: "distributor",
+            type: "single_line_text_field",
+            value: line.distributor,
+          },
+        ],
       },
-    ],
-  })) as {
-    data?: {
-      productVariantsBulkUpdate?: {
-        productVariants?: Array<{ inventoryItem?: { id?: string } }>;
-        userErrors?: Array<{ message?: string }>;
+    })) as {
+      data?: {
+        productCreate?: {
+          product?: { id?: string; variants?: { nodes?: Array<{ id?: string; inventoryItem?: { id?: string } }> } };
+          userErrors?: Array<{ message?: string }>;
+        };
       };
     };
-  };
-  if (updated.data?.productVariantsBulkUpdate?.userErrors?.length) {
-    throw new Error(userErrorMessage(updated.data.productVariantsBulkUpdate.userErrors, "Shopify variant update failed"));
-  }
-  inventoryItemId = updated.data?.productVariantsBulkUpdate?.productVariants?.[0]?.inventoryItem?.id ?? inventoryItemId;
-  if (!inventoryItemId) throw new Error("Shopify variant update did not return an inventory item.");
-
-  const activated = (await shopifyGraphql(INVENTORY_ACTIVATE_MUTATION, {
-    inventoryItemId,
-    locationId: SHOPIFY_LOCATION_ID,
-    available: line.quantity,
-  })) as { data?: { inventoryActivate?: { userErrors?: Array<{ message?: string }> } } };
-  const activateErrors = activated.data?.inventoryActivate?.userErrors ?? [];
-  if (activateErrors.length && !activateErrors.some((error) => /already/i.test(error.message ?? ""))) {
-    throw new Error(userErrorMessage(activateErrors, "Shopify inventory activate failed"));
+    const product = created.data?.productCreate?.product;
+    productId = product?.id;
+    variantId = product?.variants?.nodes?.[0]?.id;
+    inventoryItemId = product?.variants?.nodes?.[0]?.inventoryItem?.id;
+    if (!productId || !variantId || created.data?.productCreate?.userErrors?.length) {
+      throw new ShopifyPublishError(
+        userErrorMessage(created.data?.productCreate?.userErrors, "Shopify productCreate failed"),
+        { productId, variantId, inventoryItemId },
+      );
+    }
   }
 
-  const status = (await shopifyGraphql(PRODUCT_STATUS_MUTATION, {
-    product: { id: productId, status: "ACTIVE" },
-  })) as { data?: { productUpdate?: { userErrors?: Array<{ message?: string }> } } };
-  if (status.data?.productUpdate?.userErrors?.length) {
-    throw new Error(userErrorMessage(status.data.productUpdate.userErrors, "Shopify product activate failed"));
+  await line.onProgress?.({ productId, variantId, inventoryItemId });
+
+  try {
+    const updated = (await shopifyGraphql(VARIANT_UPDATE_MUTATION, {
+      productId,
+      variants: [
+        variantUpdateInput({
+          variantId,
+          price: line.retailPrice,
+          barcode,
+          sku,
+          cost: line.cost,
+        }),
+      ],
+    })) as {
+      data?: {
+        productVariantsBulkUpdate?: {
+          productVariants?: Array<{ inventoryItem?: { id?: string } }>;
+          userErrors?: Array<{ message?: string }>;
+        };
+      };
+    };
+    if (updated.data?.productVariantsBulkUpdate?.userErrors?.length) {
+      throw new Error(userErrorMessage(updated.data.productVariantsBulkUpdate.userErrors, "Shopify variant update failed"));
+    }
+    inventoryItemId = updated.data?.productVariantsBulkUpdate?.productVariants?.[0]?.inventoryItem?.id ?? inventoryItemId;
+  } catch (error) {
+    throw new ShopifyPublishError(error instanceof Error ? error.message : "Shopify variant update failed", {
+      productId,
+      variantId,
+      inventoryItemId,
+    });
+  }
+  if (!inventoryItemId) {
+    throw new ShopifyPublishError("Shopify variant update did not return an inventory item.", {
+      productId,
+      variantId,
+    });
   }
 
-  const published = (await shopifyGraphql(PUBLISH_POS_MUTATION, {
-    id: productId,
-    input: [{ publicationId: SHOPIFY_POS_PUBLICATION }],
-  })) as { data?: { publishablePublish?: { userErrors?: Array<{ message?: string }> } } };
-  if (published.data?.publishablePublish?.userErrors?.length) {
-    throw new Error(userErrorMessage(published.data.publishablePublish.userErrors, "Shopify POS publish failed"));
+  await line.onProgress?.({ productId, variantId, inventoryItemId });
+  await attachImage(productId, line.variant, mediaCount);
+
+  try {
+    const activated = (await shopifyGraphql(INVENTORY_ACTIVATE_MUTATION, {
+      inventoryItemId,
+      locationId: SHOPIFY_LOCATION_ID,
+      available: line.quantity,
+      idempotencyKey: `citadel-${inventoryItemId}-${SHOPIFY_LOCATION_ID}`,
+    })) as { data?: { inventoryActivate?: { userErrors?: Array<{ message?: string }> } } };
+    const activateErrors = activated.data?.inventoryActivate?.userErrors ?? [];
+    if (activateErrors.length && !activateErrors.some((error) => /already/i.test(error.message ?? ""))) {
+      throw new Error(userErrorMessage(activateErrors, "Shopify inventory activate failed"));
+    }
+
+    const status = (await shopifyGraphql(PRODUCT_STATUS_MUTATION, {
+      product: { id: productId, status: "ACTIVE" },
+    })) as { data?: { productUpdate?: { userErrors?: Array<{ message?: string }> } } };
+    if (status.data?.productUpdate?.userErrors?.length) {
+      throw new Error(userErrorMessage(status.data.productUpdate.userErrors, "Shopify product activate failed"));
+    }
+
+    const published = (await shopifyGraphql(PUBLISH_POS_MUTATION, {
+      id: productId,
+      input: [{ publicationId: SHOPIFY_POS_PUBLICATION }],
+    })) as { data?: { publishablePublish?: { userErrors?: Array<{ message?: string }> } } };
+    if (published.data?.publishablePublish?.userErrors?.length) {
+      throw new Error(userErrorMessage(published.data.publishablePublish.userErrors, "Shopify POS publish failed"));
+    }
+  } catch (error) {
+    throw new ShopifyPublishError(error instanceof Error ? error.message : "Shopify publish failed", {
+      productId,
+      variantId,
+      inventoryItemId,
+    });
   }
 
-  return { mode: "live", preview, result: { productId, sku, barcode } };
+  return { mode: "live", preview, result: { productId, variantId, inventoryItemId, sku, barcode } };
 }

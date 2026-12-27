@@ -1,5 +1,5 @@
 import { resolveVariant } from "./justtcg";
-import { publishLineToShopify, shopifyMode } from "./shopify";
+import { publishLineToShopify, ShopifyPublishError, shopifyMode } from "./shopify";
 import { updateBuyShopify } from "./store";
 import type { BuyRecord, CardVariant, Condition, ShopifySyncState } from "./types";
 
@@ -40,8 +40,14 @@ export async function syncBuyToShopify(buy: BuyRecord): Promise<BuyRecord> {
     });
   }
 
+  const previous = new Map((buy.shopify?.products ?? []).map((product) => [product.lineId, product]));
   const products: NonNullable<ShopifySyncState["products"]> = [];
   for (const line of buy.lines) {
+    const prior = previous.get(line.id);
+    if (prior?.productId && !prior.error) {
+      products.push(prior);
+      continue;
+    }
     if (line.kind !== "single" || !line.condition) {
       products.push({
         lineId: line.id,
@@ -63,20 +69,57 @@ export async function syncBuyToShopify(buy: BuyRecord): Promise<BuyRecord> {
         cost: lineCost(buy, line),
         quantity: line.qty,
         distributor: buy.payoutMode === "credit" ? "Trade-In" : "Buylist",
+        existing: {
+          productId: prior?.productId,
+          variantId: prior?.variantId,
+          inventoryItemId: prior?.inventoryItemId,
+        },
+        onProgress: async (ids) => {
+          const index = products.findIndex((product) => product.lineId === line.id);
+          const progress = {
+            lineId: line.id,
+            title: line.title,
+            productId: ids.productId,
+            variantId: ids.variantId,
+            inventoryItemId: ids.inventoryItemId,
+          };
+          if (index >= 0) products[index] = progress;
+          else products.push(progress);
+          await updateBuyShopify(buy.id, { status: "pending", products: [...products] });
+        },
       });
-      const productId = (published.result as { productId?: string } | undefined)?.productId;
-      products.push({ lineId: line.id, title: line.title, productId });
-    } catch (error) {
-      products.push({
+      const finished = {
         lineId: line.id,
         title: line.title,
+        productId: published.result?.productId,
+        variantId: published.result?.variantId,
+        inventoryItemId: published.result?.inventoryItemId,
+      };
+      const index = products.findIndex((product) => product.lineId === line.id);
+      if (index >= 0) products[index] = finished;
+      else products.push(finished);
+    } catch (error) {
+      const partial = error instanceof ShopifyPublishError ? error : undefined;
+      const failedLine = {
+        lineId: line.id,
+        title: line.title,
+        productId: partial?.productId ?? prior?.productId,
+        variantId: partial?.variantId ?? prior?.variantId,
+        inventoryItemId: partial?.inventoryItemId ?? prior?.inventoryItemId,
         error: error instanceof Error ? error.message : "Shopify sync failed",
-      });
+      };
+      const index = products.findIndex((product) => product.lineId === line.id);
+      if (index >= 0) products[index] = failedLine;
+      else products.push(failedLine);
     }
+    await updateBuyShopify(buy.id, {
+      status: "pending",
+      products,
+    });
   }
 
   const failed = products.filter((product) => product.error);
-  const synced = products.filter((product) => product.productId);
+  const synced = products.filter((product) => product.productId && !product.error);
   const status: ShopifySyncState["status"] =
     synced.length === 0 ? "failed" : failed.length ? "failed" : "synced";
   return updateBuyShopify(buy.id, {

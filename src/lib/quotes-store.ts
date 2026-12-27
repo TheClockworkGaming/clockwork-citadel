@@ -87,10 +87,10 @@ export async function saveQuote(input: {
   payoutMode: PayoutMode;
   lines: QuoteLine[];
 }): Promise<SavedQuote> {
-  const status = input.status && QUOTE_STATUSES.includes(input.status) ? input.status : "Draft";
   if (input.id) {
     const existing = await getQuote(input.id);
     if (!existing) throw new Error("Quote not found");
+    const status = input.status && QUOTE_STATUSES.includes(input.status) ? input.status : existing.status;
     await sql(
       `update quotes set status = $2, updated_at = now(), customer_name = $3, customer_email = $4,
         customer_phone = $5, staff_notes = $6, payout_mode = $7, payload = $8::jsonb where id = $1`,
@@ -110,6 +110,7 @@ export async function saveQuote(input: {
     return saved;
   }
 
+  const status = input.status && QUOTE_STATUSES.includes(input.status) ? input.status : "Draft";
   const year = new Date().getUTCFullYear();
   const seqRows = await sql<{ n: string }>("select coalesce(max(seq), 0)::text as n from quotes where id like $1", [
     `Q-${year}-%`,
@@ -135,6 +136,14 @@ export async function saveQuote(input: {
   const saved = await getQuote(id);
   if (!saved) throw new Error("Quote was not saved");
   return saved;
+}
+
+export async function deleteQuote(id: string): Promise<boolean> {
+  const quote = await getQuote(id);
+  if (!quote) return false;
+  if (quote.status !== "Draft") throw new Error("Only draft quotes can be deleted.");
+  await sql("delete from quotes where id = $1", [id]);
+  return true;
 }
 
 export function customerQuoteView(quote: SavedQuote) {

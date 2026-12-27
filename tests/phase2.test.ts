@@ -5,9 +5,10 @@ import { inventoryToCsv, parseInventoryCsv } from "../src/lib/inventory-csv";
 describe("phase 2 inventory", () => {
   it("buckets aging and gain", () => {
     const now = new Date("2026-12-27T00:00:00.000Z");
-    expect(matchesAging("2026-11-01T00:00:00.000Z", "30", now)).toBe(true);
-    expect(matchesAging("2026-12-20T00:00:00.000Z", "30", now)).toBe(false);
-    expect(agingLabel(400)).toBe("1+ year");
+    expect(matchesAging("2026-11-01T00:00:00.000Z", "31-60", now)).toBe(true);
+    expect(matchesAging("2026-12-20T00:00:00.000Z", "0-7", now)).toBe(true);
+    expect(agingLabel(400)).toBe("90+ days");
+    expect(agingLabel(3)).toBe("0–7 days");
     expect(unrealizedGain(12, 5, 2)).toBe(14);
     expect(realizedProfit(20, 8)).toBe(12);
   });

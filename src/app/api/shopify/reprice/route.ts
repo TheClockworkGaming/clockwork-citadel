@@ -1,4 +1,4 @@
-import { priceSyncStatus, runPriceSync, scheduledRepriceDue, listPriceSyncRuns } from "@/lib/reprice";
+import { priceSyncStatus, refreshOpenStockMarkets, runPriceSync, scheduledRepriceDue, listPriceSyncRuns } from "@/lib/reprice";
 import { rateLimit, requireStaff } from "@/lib/staff-auth";
 
 export const runtime = "nodejs";
@@ -25,9 +25,11 @@ export async function POST(request: Request) {
   const trigger = body?.trigger === "scheduled" && scheduledRepriceDue(new Date(), history) ? "scheduled" : "manual";
   try {
     const run = await runPriceSync(trigger);
+    await refreshOpenStockMarkets().catch(() => 0);
     const status = await priceSyncStatus();
     return Response.json({ run, ...status }, { headers: { "cache-control": "private, no-store" } });
   } catch (error) {
+    await refreshOpenStockMarkets().catch(() => 0);
     const message = error instanceof Error ? error.message : "Price sync failed";
     return Response.json({ error: message }, { status: 409 });
   }

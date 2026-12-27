@@ -1,4 +1,5 @@
 import { listQuotes, saveQuote } from "@/lib/quotes-store";
+import { QUOTE_STATUSES, type QuoteStatus } from "@/lib/quote-lifecycle";
 import { requireStaff } from "@/lib/staff-auth";
 import type { PayoutMode, QuoteLine } from "@/lib/types";
 
@@ -25,6 +26,7 @@ export async function POST(request: Request) {
     customerPhone?: string;
     staffNotes?: string;
     payoutMode?: PayoutMode;
+    status?: QuoteStatus;
     lines?: QuoteLine[];
   } | null;
   if (!body || !Array.isArray(body.lines)) {
@@ -32,6 +34,7 @@ export async function POST(request: Request) {
   }
   const quote = await saveQuote({
     id: body.id,
+    status: body.status && QUOTE_STATUSES.includes(body.status) ? body.status : undefined,
     customerName: String(body.customerName ?? ""),
     customerEmail: String(body.customerEmail ?? ""),
     customerPhone: String(body.customerPhone ?? ""),

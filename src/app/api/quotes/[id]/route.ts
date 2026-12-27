@@ -1,4 +1,4 @@
-import { customerQuoteView, getQuote, saveQuote } from "@/lib/quotes-store";
+import { customerQuoteView, deleteQuote, getQuote, saveQuote } from "@/lib/quotes-store";
 import { QUOTE_STATUSES, type QuoteStatus } from "@/lib/quote-lifecycle";
 import { requireStaff } from "@/lib/staff-auth";
 
@@ -44,4 +44,20 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     lines: quote.lines,
   });
   return Response.json({ quote: saved }, { headers: { "cache-control": "private, no-store" } });
+}
+
+export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
+  const identity = await requireStaff(request);
+  if (identity instanceof Response) return identity;
+  if (identity.stage === "preview") {
+    return Response.json({ error: "Preview sessions cannot delete quotes." }, { status: 403 });
+  }
+  const { id } = await context.params;
+  try {
+    const removed = await deleteQuote(id);
+    if (!removed) return Response.json({ error: "Quote not found" }, { status: 404 });
+    return Response.json({ ok: true }, { headers: { "cache-control": "private, no-store" } });
+  } catch (error) {
+    return Response.json({ error: error instanceof Error ? error.message : "Could not delete quote." }, { status: 400 });
+  }
 }

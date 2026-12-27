@@ -103,6 +103,7 @@ export async function completeReceiving(input: {
       buyMarket: line.market,
       costPaid: line.cost,
       currentMarket: line.market,
+      sourceType: "receiving",
     });
   }
   if (input.poId) {

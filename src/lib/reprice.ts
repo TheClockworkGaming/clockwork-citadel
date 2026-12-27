@@ -2,6 +2,7 @@ import { roundMoney } from "./money";
 import { sql } from "./db";
 import { fetchFreshMarketPrices, type FreshPriceRequest } from "./justtcg";
 import { shopifyGraphql, shopifyMode, SHOPIFY_API_VERSION } from "./shopify";
+import { listStock, refreshStockMarket } from "./stock-store";
 import { listAllBuys } from "./store";
 import type { BuyRecord, Condition, GamePrefix } from "./types";
 
@@ -68,6 +69,7 @@ export type RepriceDeps = {
   fetchPrices: (requests: FreshPriceRequest[]) => Promise<Map<string, number | null>>;
   updatePrice: (productId: string, variantId: string, price: number) => Promise<void>;
   saveRun: (run: PriceSyncRun) => Promise<void>;
+  refreshStock?: (input: { name: string; setName?: string; number?: string; finish?: string; condition?: string; market: number }) => Promise<number>;
   now?: () => Date;
 };
 
@@ -335,6 +337,7 @@ export function liveRepriceDeps(): RepriceDeps {
     fetchPrices: fetchFreshMarketPrices,
     updatePrice: updateShopifyPrice,
     saveRun: savePriceSyncRun,
+    refreshStock: refreshStockMarket,
   };
 }
 
@@ -409,6 +412,16 @@ export async function runPriceSync(trigger: PriceSyncTrigger, deps: RepriceDeps 
         });
         continue;
       }
+      if (deps.refreshStock && entry.item.name) {
+        await deps.refreshStock({
+          name: entry.item.name,
+          setName: entry.item.setName,
+          number: entry.item.number,
+          finish: entry.item.finish,
+          condition: entry.item.condition,
+          market: next,
+        }).catch(() => 0);
+      }
       if (!pricesDiffer(entry.state.price, next)) {
         run.unchangedCount += 1;
         continue;
@@ -447,6 +460,36 @@ export async function runPriceSync(trigger: PriceSyncTrigger, deps: RepriceDeps 
   }
 
   return run;
+}
+
+export async function refreshOpenStockMarkets(): Promise<number> {
+  const items = (await listStock()).filter((item) => item.status !== "sold" && item.category === "single");
+  if (!items.length) return 0;
+  const requests: FreshPriceRequest[] = items.map((item) => ({
+    key: item.id,
+    tcgplayerId: item.barcode.split("-")[2],
+    name: item.name,
+    setName: item.setName,
+    number: item.number,
+    finish: item.finish,
+    condition: item.condition,
+    prefix: item.prefix as FreshPriceRequest["prefix"],
+  }));
+  const prices = await fetchFreshMarketPrices(requests);
+  let updated = 0;
+  for (const item of items) {
+    const next = usableMarketPrice(prices.get(item.id));
+    if (next === null) continue;
+    updated += await refreshStockMarket({
+      name: item.name,
+      setName: item.setName,
+      number: item.number,
+      finish: item.finish,
+      condition: item.condition,
+      market: next,
+    });
+  }
+  return updated;
 }
 
 export async function priceSyncStatus(): Promise<{

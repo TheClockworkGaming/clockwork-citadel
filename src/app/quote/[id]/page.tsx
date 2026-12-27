@@ -102,6 +102,7 @@ export default function CustomerQuotePage() {
                 </div>
               </div>
               <p className="muted">Estimates only — final offer subject to in-person condition verification and store copy caps.</p>
+              <button className="btn no-print" onClick={() => window.print()}>Print</button>
             </>
           ) : null}
         </section>

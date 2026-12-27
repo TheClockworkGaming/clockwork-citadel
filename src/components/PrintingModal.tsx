@@ -3,9 +3,20 @@
 import { useEffect, useMemo, useState } from "react";
 import { CardImage } from "@/components/CardImage";
 import { copyCapForMarket, priceSingle } from "@/lib/buy-scale";
-import { formatMoney } from "@/lib/money";
+import { formatMoney, roundMoney } from "@/lib/money";
 import { cardImageSrc, defaultFinish, finishLabel, type PrintingGroup } from "@/lib/printings";
 import { CONDITIONS, GAMES, type CardVariant, type Condition, type PayoutMode } from "@/lib/types";
+
+export type LogPurchaseInput = {
+  variant: CardVariant;
+  condition: Condition;
+  qty: number;
+  hotlist: boolean;
+  payout: PayoutMode;
+  paidEach: number;
+  printLabel: boolean;
+  syncShopify: boolean;
+};
 
 export function PrintingModal({
   group,
@@ -16,6 +27,7 @@ export function PrintingModal({
   mode,
   onClose,
   onAdd,
+  onLogPurchase,
 }: {
   group: PrintingGroup;
   payout: PayoutMode;
@@ -24,13 +36,18 @@ export function PrintingModal({
   newSetPause: boolean;
   mode: "counter" | "estimate";
   onClose: () => void;
-  onAdd: (variant: CardVariant, condition: Condition, qty: number, hotlist: boolean) => void;
+  onAdd: (variant: CardVariant, condition: Condition, qty: number, hotlist: boolean, paidEach?: number, linePayout?: PayoutMode) => void;
+  onLogPurchase?: (input: LogPurchaseInput) => void;
 }) {
   const initialFinish = defaultFinish(group);
   const [finishId, setFinishId] = useState(initialFinish.id);
   const [condition, setCondition] = useState<Condition>("NM");
   const [qty, setQty] = useState(1);
   const [hotlist, setHotlist] = useState(Boolean(initialFinish.hotlist));
+  const [linePayout, setLinePayout] = useState<PayoutMode>(payout);
+  const [paidEach, setPaidEach] = useState<number | null>(null);
+  const [printLabel, setPrintLabel] = useState(true);
+  const [syncShopify, setSyncShopify] = useState(true);
   const variant = group.finishes.find((item) => item.id === finishId) ?? group.finishes[0];
 
   useEffect(() => {
@@ -67,11 +84,20 @@ export function PrintingModal({
     });
   }, [variant, condition, hotlist, newSetPause]);
 
+  useEffect(() => {
+    setPaidEach(null);
+  }, [finishId, condition, linePayout, hotlist]);
+
   if (!variant || !cash || !credit) return null;
 
   const cap = copyCapForMarket(variant.market);
   const used = (inventory[variant.id] ?? 0) + quoteQty(variant.id);
   const remaining = Math.max(0, cap - used);
+  const scaleOffer = linePayout === "cash" ? cash.offer : credit.offer;
+  const scalePercent = linePayout === "cash" ? cash.percent : credit.percent;
+  const currentPaid = paidEach ?? scaleOffer;
+  const edited = paidEach != null && roundMoney(paidEach) !== roundMoney(scaleOffer);
+  const margin = variant.market > 0 ? Math.round(((variant.market - currentPaid) / variant.market) * 1000) / 10 : 0;
 
   return (
     <div
@@ -95,6 +121,12 @@ export function PrintingModal({
             <span className="badge">{GAMES[group.prefix].name}</span>
             <p className="market-label">Market reference</p>
             <p className="money market-price">{formatMoney(variant.market)}</p>
+            <p className="muted">
+              Scale DA cash {cash.bulk ? "Bulk" : `${Math.round(cash.percent * 100)}% · ${formatMoney(cash.offer)}`}
+              {" · "}
+              credit {credit.bulk ? "Bulk" : `${Math.round(credit.percent * 100)}% · ${formatMoney(credit.offer)}`}
+            </p>
+            <p className="money">Potential margin {margin}%</p>
 
             <p className="market-label">Finish</p>
             <div className="chip-row">
@@ -122,12 +154,6 @@ export function PrintingModal({
               ))}
             </div>
 
-            <p className="muted" style={{ marginTop: 12 }}>
-              Cash {cash.bulk ? "Bulk" : formatMoney(cash.offer)} · Credit {credit.bulk ? "Bulk" : formatMoney(credit.offer)}
-              {" · "}
-              {payout === "cash" ? "Cash" : "Store credit"} line {formatMoney((payout === "cash" ? cash.offer : credit.offer) * qty)}
-            </p>
-
             {mode === "counter" ? (
               <>
                 <p className={`badge ${used >= cap ? "bad" : ""}`} style={{ marginTop: 10 }}>
@@ -138,6 +164,33 @@ export function PrintingModal({
                   Hotlist +5 pts
                 </label>
                 {variant.newSet ? <p className="muted">New set printing: −10 pts or pause from counter settings.</p> : null}
+                <p className="market-label">Payout</p>
+                <div className="chip-row">
+                  <button className={`chip ${linePayout === "cash" ? "active" : ""}`} onClick={() => setLinePayout("cash")}>Cash</button>
+                  <button className={`chip ${linePayout === "credit" ? "active" : ""}`} onClick={() => setLinePayout("credit")}>Store Credit</button>
+                </div>
+                <p className="market-label">Price paid</p>
+                <div className="chip-row">
+                  <input
+                    className="price-input"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={currentPaid}
+                    onChange={(event) => setPaidEach(Number(event.target.value))}
+                  />
+                  {edited ? (
+                    <span className="was-now">
+                      <s>{formatMoney(scaleOffer)}</s>
+                      <strong>{formatMoney(currentPaid)}</strong>
+                    </span>
+                  ) : (
+                    <span className="muted">{Math.round(scalePercent * 100)}% Scale DA</span>
+                  )}
+                  {edited ? (
+                    <button className="btn secondary" type="button" onClick={() => setPaidEach(null)}>Reset</button>
+                  ) : null}
+                </div>
                 <p className="market-label">Quantity</p>
                 <div className="stepper">
                   <button type="button" aria-label="Decrease quantity" onClick={() => setQty((value) => Math.max(1, value - 1))}>
@@ -152,13 +205,40 @@ export function PrintingModal({
                     +
                   </button>
                 </div>
+                <label className="muted" style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 10 }}>
+                  <input type="checkbox" checked={printLabel} onChange={(e) => setPrintLabel(e.target.checked)} />
+                  Print DYMO Label after buy
+                </label>
+                <label className="muted" style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6 }}>
+                  <input type="checkbox" checked={syncShopify} onChange={(e) => setSyncShopify(e.target.checked)} />
+                  Sync to Shopify POS
+                </label>
                 <button
                   className="btn"
                   style={{ width: "100%", marginTop: 14 }}
-                  disabled={remaining < 1}
-                  onClick={() => onAdd(variant, condition, Math.min(qty, remaining), hotlist)}
+                  disabled={remaining < 1 || currentPaid - variant.market > 0.001}
+                  onClick={() =>
+                    onLogPurchase?.({
+                      variant,
+                      condition,
+                      qty: Math.min(qty, remaining),
+                      hotlist,
+                      payout: linePayout,
+                      paidEach: currentPaid,
+                      printLabel,
+                      syncShopify,
+                    })
+                  }
                 >
-                  Add to quote
+                  Log Purchase
+                </button>
+                <button
+                  className="btn secondary"
+                  style={{ width: "100%", marginTop: 8 }}
+                  disabled={remaining < 1}
+                  onClick={() => onAdd(variant, condition, Math.min(qty, remaining), hotlist, currentPaid, linePayout)}
+                >
+                  Add to Quote
                 </button>
               </>
             ) : (

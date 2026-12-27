@@ -1,5 +1,4 @@
 import {
-  cashAgreementRequired,
   copyCapForMarket,
   priceSealed,
   priceSingle,
@@ -10,6 +9,7 @@ import {
 import { resolveVariant } from "./justtcg";
 import { roundMoney } from "./money";
 import { SAMPLE_SEALED, SAMPLE_SLABS } from "./sample-catalog";
+import { linePayout } from "./stock-intake";
 import { getNewSetPause } from "./store";
 import { CONDITIONS, type Condition, type PayoutMode, type QuoteLine } from "./types";
 
@@ -179,17 +179,29 @@ export async function validateBuyLines(
 }
 
 export function buyTotals(lines: QuoteLine[], payoutMode: PayoutMode) {
-  const cashTotal = roundMoney(lines.reduce((sum, line) => sum + line.cashEach * line.qty, 0));
-  const creditTotal = roundMoney(lines.reduce((sum, line) => sum + line.creditEach * line.qty, 0));
-  const payoutTotal = payoutMode === "cash" ? cashTotal : creditTotal;
+  const mixed = lines.some((line) => line.linePayout === "cash" || line.linePayout === "credit");
+  const cashTotal = roundMoney(
+    lines.reduce((sum, line) => {
+      const payout = mixed ? linePayout(line, payoutMode) : payoutMode;
+      return payout === "cash" ? sum + line.cashEach * line.qty : sum;
+    }, 0),
+  );
+  const creditTotal = roundMoney(
+    lines.reduce((sum, line) => {
+      const payout = mixed ? linePayout(line, payoutMode) : payoutMode;
+      return payout === "credit" ? sum + line.creditEach * line.qty : sum;
+    }, 0),
+  );
+  const payoutTotal = mixed ? roundMoney(cashTotal + creditTotal) : payoutMode === "cash" ? cashTotal : creditTotal;
+  const cashPaid = mixed ? cashTotal : payoutMode === "cash" ? cashTotal : 0;
   return {
-    cashTotal,
-    creditTotal,
+    cashTotal: mixed ? cashTotal : roundMoney(lines.reduce((sum, line) => sum + line.cashEach * line.qty, 0)),
+    creditTotal: mixed ? creditTotal : roundMoney(lines.reduce((sum, line) => sum + line.creditEach * line.qty, 0)),
     payoutTotal,
     ownerApproval: quoteNeedsOwnerApproval(
       lines.map((line) => line.market),
       payoutTotal,
     ),
-    agreementRequired: cashAgreementRequired(payoutMode, cashTotal),
+    agreementRequired: cashPaid > 200,
   };
 }

@@ -1,6 +1,8 @@
 import { sql } from "./db";
 import { listAllBuys } from "./store";
+import { stockFromBuyLine, type StockIntakeInput, type StockSourceType } from "./stock-intake";
 import type { CsvStockRow } from "./inventory-csv";
+import type { PayoutMode } from "./types";
 
 export type StockStatus = "in_stock" | "tcgplayer" | "sold";
 
@@ -22,6 +24,15 @@ export type StockItem = {
   intakeAt: string;
   soldAt: string | null;
   soldPrice: number | null;
+  sourceBuyId: string | null;
+  sourceQuoteNumber: string | null;
+  sourceType: StockSourceType;
+  payoutType: PayoutMode;
+  boughtAt: string;
+  loggedBy: string;
+  imageUrl: string;
+  lastPricedAt: string | null;
+  sourceLineKey: string | null;
 };
 
 type StockRow = {
@@ -42,7 +53,21 @@ type StockRow = {
   intake_at: string | Date;
   sold_at: string | Date | null;
   sold_price: string | number | null;
+  source_buy_id: string | null;
+  source_quote_number: string | null;
+  source_type: string | null;
+  payout_type: string | null;
+  bought_at: string | Date | null;
+  logged_by: string | null;
+  image_url: string | null;
+  last_priced_at: string | Date | null;
+  source_line_key: string | null;
 };
+
+function asSourceType(value: string | null | undefined): StockSourceType {
+  if (value === "quote" || value === "receiving" || value === "import" || value === "quick_buy") return value;
+  return "quick_buy";
+}
 
 function toItem(row: StockRow): StockItem {
   return {
@@ -63,6 +88,15 @@ function toItem(row: StockRow): StockItem {
     intakeAt: new Date(row.intake_at).toISOString(),
     soldAt: row.sold_at ? new Date(row.sold_at).toISOString() : null,
     soldPrice: row.sold_price == null ? null : Number(row.sold_price),
+    sourceBuyId: row.source_buy_id,
+    sourceQuoteNumber: row.source_quote_number,
+    sourceType: asSourceType(row.source_type),
+    payoutType: row.payout_type === "credit" ? "credit" : "cash",
+    boughtAt: new Date(row.bought_at ?? row.intake_at).toISOString(),
+    loggedBy: row.logged_by ?? "",
+    imageUrl: row.image_url ?? "",
+    lastPricedAt: row.last_priced_at ? new Date(row.last_priced_at).toISOString() : null,
+    sourceLineKey: row.source_line_key,
   };
 }
 
@@ -72,54 +106,81 @@ export async function listStock(): Promise<StockItem[]> {
   return rows.map(toItem);
 }
 
-async function backfillFromBuys(): Promise<void> {
-  const existing = await sql<{ n: string }>("select count(*)::text as n from stock_items");
-  if (Number(existing[0]?.n ?? 0) > 0) return;
+export async function getStock(id: string): Promise<StockItem | null> {
+  const rows = await sql<StockRow>("select * from stock_items where id = $1", [id]);
+  return rows[0] ? toItem(rows[0]) : null;
+}
+
+export async function backfillFromBuys(): Promise<void> {
   const buys = await listAllBuys();
+  const existing = await sql<{ source_buy_id: string | null; source_line_key: string | null }>(
+    "select source_buy_id, source_line_key from stock_items where source_buy_id is not null",
+  );
   for (const buy of buys) {
-    for (const line of buy.lines) {
-      await insertStock({
-        name: line.name ?? line.title,
-        prefix: line.prefix ?? "",
-        category: line.kind === "sealed" ? "sealed_box" : line.kind === "slab" ? "single" : "single",
-        qty: line.qty,
-        condition: line.condition ?? "",
-        finish: line.finish ?? "",
-        setName: line.setName ?? "",
-        number: line.number ?? "",
-        barcode: "",
-        buyMarket: line.market,
-        costPaid: buy.payoutMode === "cash" ? line.cashEach : line.creditEach,
-        currentMarket: line.market,
-        intakeAt: buy.createdAt,
-        sourceBuyId: buy.id,
-      });
+    const rowsForBuy = existing.filter((row) => row.source_buy_id === buy.id);
+    const keyed = new Set(rowsForBuy.map((row) => row.source_line_key).filter((key): key is string => Boolean(key)));
+    let unkeyed = rowsForBuy.filter((row) => !row.source_line_key).length;
+    if (rowsForBuy.length) {
+      for (const [index, line] of buy.lines.entries()) {
+        const input = stockFromBuyLine(buy, line, index);
+        await sql(
+          `update stock_items set
+             source_line_key = coalesce(source_line_key, $3),
+             source_type = case when source_type is null or source_type = '' or source_type = 'quick_buy' then $4 else source_type end,
+             source_quote_number = coalesce(source_quote_number, $5),
+             payout_type = coalesce(nullif(payout_type, ''), $6),
+             image_url = case when image_url is null or image_url = '' then $7 else image_url end,
+             bought_at = coalesce(bought_at, intake_at)
+           where source_buy_id = $1 and (source_line_key = $3 or source_line_key is null)
+             and name = $2`,
+          [buy.id, input.name.slice(0, 160), input.sourceLineKey ?? "", input.sourceType ?? "quick_buy", input.sourceQuoteNumber ?? null, input.payoutType ?? "cash", input.imageUrl ?? ""],
+        );
+      }
+    }
+    if (unkeyed >= buy.lines.length && keyed.size === 0) continue;
+    for (const [index, line] of buy.lines.entries()) {
+      const input = stockFromBuyLine(buy, line, index);
+      const lineKey = input.sourceLineKey ?? "";
+      if (keyed.has(lineKey)) continue;
+      if (unkeyed > 0) {
+        unkeyed -= 1;
+        continue;
+      }
+      await insertStock(input);
+      keyed.add(lineKey);
     }
   }
 }
 
-export async function insertStock(input: {
-  name: string;
-  prefix: string;
-  category: string;
-  qty: number;
-  condition: string;
-  finish: string;
-  setName: string;
-  number: string;
-  barcode: string;
-  buyMarket: number;
-  costPaid: number;
-  currentMarket: number;
-  intakeAt?: string;
-  sourceBuyId?: string;
-}): Promise<StockItem> {
+export async function recordBuyIntoStock(
+  buy: Parameters<typeof stockFromBuyLine>[0],
+  options: { quoteNumber?: string | null; loggedBy?: string; sourceType?: StockSourceType } = {},
+): Promise<StockItem[]> {
+  const saved: StockItem[] = [];
+  for (const [index, line] of buy.lines.entries()) {
+    const input = stockFromBuyLine(buy, line, index, options);
+    const existing = await sql<StockRow>(
+      "select * from stock_items where source_buy_id = $1 and source_line_key = $2 limit 1",
+      [buy.id, input.sourceLineKey ?? ""],
+    );
+    if (existing[0]) {
+      saved.push(toItem(existing[0]));
+      continue;
+    }
+    saved.push(await insertStock(input));
+  }
+  return saved;
+}
+
+export async function insertStock(input: StockIntakeInput): Promise<StockItem> {
   const id = `STK-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const intakeAt = input.intakeAt ?? new Date().toISOString();
   await sql(
     `insert into stock_items (
       id, name, prefix, category, status, qty, condition, finish, set_name, collector_number, barcode,
-      buy_market, cost_paid, current_market, intake_at, source_buy_id
-    ) values ($1,$2,$3,$4,'in_stock',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+      buy_market, cost_paid, current_market, intake_at, source_buy_id, source_quote_number, source_type,
+      payout_type, bought_at, logged_by, image_url, last_priced_at, source_line_key
+    ) values ($1,$2,$3,$4,'in_stock',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
     [
       id,
       input.name.slice(0, 160),
@@ -134,8 +195,16 @@ export async function insertStock(input: {
       input.buyMarket,
       input.costPaid,
       input.currentMarket,
-      input.intakeAt ?? new Date().toISOString(),
+      intakeAt,
       input.sourceBuyId ?? null,
+      input.sourceQuoteNumber ?? null,
+      input.sourceType ?? "import",
+      input.payoutType ?? "cash",
+      input.boughtAt ?? intakeAt,
+      input.loggedBy ?? "",
+      input.imageUrl ?? "",
+      intakeAt,
+      input.sourceLineKey ?? null,
     ],
   );
   const rows = await sql<StockRow>("select * from stock_items where id = $1", [id]);
@@ -150,6 +219,82 @@ export async function updateStockStatus(id: string, status: StockStatus, soldPri
   );
 }
 
+export async function updateStockItem(
+  id: string,
+  patch: {
+    condition?: string;
+    finish?: string;
+    qty?: number;
+    costPaid?: number;
+    payoutType?: PayoutMode;
+    name?: string;
+    setName?: string;
+    number?: string;
+    prefix?: string;
+    buyMarket?: number;
+    currentMarket?: number;
+    imageUrl?: string;
+    barcode?: string;
+  },
+): Promise<StockItem | null> {
+  const current = await getStock(id);
+  if (!current) return null;
+  await sql(
+    `update stock_items set
+      condition = $2, finish = $3, qty = $4, cost_paid = $5, payout_type = $6,
+      name = $7, set_name = $8, collector_number = $9, prefix = $10,
+      buy_market = $11, current_market = $12, image_url = $13, barcode = $14
+     where id = $1`,
+    [
+      id,
+      patch.condition ?? current.condition,
+      patch.finish ?? current.finish,
+      patch.qty ?? current.qty,
+      patch.costPaid ?? current.costPaid,
+      patch.payoutType ?? current.payoutType,
+      (patch.name ?? current.name).slice(0, 160),
+      patch.setName ?? current.setName,
+      patch.number ?? current.number,
+      patch.prefix ?? current.prefix,
+      patch.buyMarket ?? current.buyMarket,
+      patch.currentMarket ?? current.currentMarket,
+      patch.imageUrl ?? current.imageUrl,
+      patch.barcode ?? current.barcode,
+    ],
+  );
+  return getStock(id);
+}
+
+export async function deleteStockItem(id: string): Promise<boolean> {
+  const current = await getStock(id);
+  if (!current) return false;
+  await sql("delete from stock_items where id = $1", [id]);
+  return true;
+}
+
+export async function refreshStockMarket(input: {
+  name: string;
+  setName?: string;
+  number?: string;
+  finish?: string;
+  condition?: string;
+  market: number;
+}): Promise<number> {
+  const rows = await sql<{ id: string }>(
+    `update stock_items
+     set current_market = $1, last_priced_at = now()
+     where status <> 'sold'
+       and lower(name) = lower($2)
+       and ($3 = '' or lower(set_name) = lower($3))
+       and ($4 = '' or collector_number = $4)
+       and ($5 = '' or lower(finish) = lower($5))
+       and ($6 = '' or condition = $6)
+     returning id`,
+    [input.market, input.name, input.setName ?? "", input.number ?? "", input.finish ?? "", input.condition ?? ""],
+  );
+  return rows.length;
+}
+
 export async function replaceOrMergeStock(rows: CsvStockRow[], mode: "merge" | "replace"): Promise<void> {
   if (mode === "replace") await sql("delete from stock_items");
   for (const row of rows) {
@@ -160,7 +305,7 @@ export async function replaceOrMergeStock(rows: CsvStockRow[], mode: "merge" | "
         continue;
       }
     }
-    const item = await insertStock(row);
+    const item = await insertStock({ ...row, sourceType: "import" });
     if (row.status === "tcgplayer" || row.status === "sold") {
       await updateStockStatus(item.id, row.status, row.currentMarket);
     }

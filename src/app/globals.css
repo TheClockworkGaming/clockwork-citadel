@@ -594,14 +594,14 @@ button { cursor: pointer; }
 
 .modal-card {
   position: relative;
-  width: min(720px, 100%);
-  max-height: min(92dvh, 900px);
+  width: min(760px, 100%);
+  max-height: min(96dvh, 940px);
   overflow: auto;
   background: var(--ivory);
   color: var(--ink);
   border: 1px solid var(--gold);
   border-radius: 18px;
-  padding: 18px;
+  padding: 18px 18px 28px;
 }
 
 .modal-close {
@@ -618,6 +618,8 @@ button { cursor: pointer; }
 
 .modal-grid { display: grid; gap: 16px; }
 
+.modal-card .card-art.large { max-height: 220px; width: auto; }
+.inventory-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .modal-card .stepper { border-color: var(--ivory-line); }
 .modal-card .stepper button { background: #fff; color: var(--ink); }
 .modal-card h2 { margin: 0 28px 4px 0; }
@@ -693,9 +695,38 @@ button { cursor: pointer; }
   color: #f7f6f1;
 }
 
+.quick-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 45;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 12px 14px;
+  border: 1px solid var(--gold);
+  border-radius: 14px;
+  background: var(--midnight);
+  color: #f7f6f1;
+}
+.delta-badge { display: inline-block; margin-left: 6px; font-size: 0.78rem; }
+.delta-badge.up { color: var(--success-ink); }
+.delta-badge.down { color: var(--error-ink); }
+.quote-meta-grid { display: grid; gap: 8px; }
+.quote-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); margin-top: 12px; }
+.quote-grid-card { display: grid; gap: 8px; }
+.good-text { color: var(--success-ink); }
+@media (min-width: 760px) {
+  .quote-meta-grid { grid-template-columns: 1fr 1fr; }
+}
+
 .inventory-table { display: none; overflow: auto; margin-top: 12px; }
-.inventory-table table { width: 100%; border-collapse: collapse; }
-.inventory-table th, .inventory-table td { text-align: left; padding: 8px; border-bottom: 1px solid var(--ivory-line); font-variant-numeric: tabular-nums; }
+.inventory-table table { width: max-content; min-width: 100%; border-collapse: collapse; }
+.inventory-table th, .inventory-table td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--ivory-line); font-variant-numeric: tabular-nums; }
+.inventory-table td:nth-child(3) { min-width: 140px; }
+.quote-workspace .quote-head { align-items: center; }
+.quote-workspace .btn.secondary { display: inline-flex; align-items: center; }
 .inventory-cards { display: grid; gap: 10px; margin-top: 12px; }
 @media (min-width: 900px) {
   .inventory-table { display: block; }

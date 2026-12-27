@@ -3,6 +3,8 @@ import { buyTotals, validateBuyLines } from "@/lib/buy-validate";
 import { budgetCheck, verifyOwnerPin } from "@/lib/owner-guard";
 import { rateLimit, requireStaff } from "@/lib/staff-auth";
 import { syncBuyToShopify } from "@/lib/shopify-sync";
+import { recordBuyIntoStock } from "@/lib/stock-store";
+import type { StockSourceType } from "@/lib/stock-intake";
 import { addInventory, addSealedInventory, getInventory, getSealedInventory, saveBuy } from "@/lib/store";
 import type { CustomerInfo, PayoutMode, QuoteLine } from "@/lib/types";
 
@@ -29,6 +31,9 @@ export async function POST(request: Request) {
     customer?: CustomerInfo;
     lines?: unknown;
     overridePin?: string;
+    sourceType?: StockSourceType;
+    sourceQuoteNumber?: string | null;
+    skipShopify?: boolean;
   } | null;
 
   const payoutMode = body?.payoutMode;
@@ -53,6 +58,8 @@ export async function POST(request: Request) {
     await writeAudit(identity.email, "pin_override", guard.reason ?? "Owner override");
   }
   const id = `CWBUY-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  const quoteNumber = body?.sourceQuoteNumber && /^Q-\d{4}-\d{4}$/.test(body.sourceQuoteNumber) ? body.sourceQuoteNumber : null;
+  const sourceType: StockSourceType = body?.sourceType === "quote" || quoteNumber ? "quote" : "quick_buy";
 
   const saved = await saveBuy({
     id,
@@ -76,14 +83,25 @@ export async function POST(request: Request) {
     if (line.kind === "sealed" && line.sku) await addSealedInventory(line.sku, line.qty);
   }
 
+  const stock = await recordBuyIntoStock(saved, {
+    quoteNumber,
+    loggedBy: identity.email,
+    sourceType,
+  });
+
+  if (body?.skipShopify) {
+    await writeAudit(identity.email, sourceType === "quote" ? "quote_accepted" : "quick_buy", saved.id);
+    return Response.json({ buy: saved, stock }, { headers: { "cache-control": "private, no-store" } });
+  }
+
   if (!rateLimit(`shopify:${identity.sub}`, 8, 60_000)) {
     return Response.json(
-      { buy: saved, error: "Buy saved, but Shopify sync is rate limited. Use Retry Shopify Sync." },
+      { buy: saved, stock, error: "Buy saved, but Shopify sync is rate limited. Use Retry Shopify Sync." },
       { status: 429, headers: { "cache-control": "private, no-store" } },
     );
   }
 
   const synced = await syncBuyToShopify(saved);
-  await writeAudit(identity.email, "quote_accepted", saved.id);
-  return Response.json({ buy: synced }, { headers: { "cache-control": "private, no-store" } });
+  await writeAudit(identity.email, sourceType === "quote" ? "quote_accepted" : "quick_buy", saved.id);
+  return Response.json({ buy: synced, stock }, { headers: { "cache-control": "private, no-store" } });
 }

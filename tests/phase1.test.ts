@@ -3,6 +3,7 @@ import {
   formatQuoteId,
   quoteIsAging,
   quoteShouldExpire,
+  remainingQuoteLines,
   selectedQuoteLines,
 } from "../src/lib/quote-lifecycle";
 import { priceSingle } from "../src/lib/buy-scale";
@@ -28,6 +29,7 @@ describe("phase 1 quote lifecycle", () => {
       { id: "c" },
     ];
     expect(selectedQuoteLines(lines).map((line) => line.id)).toEqual(["a", "c"]);
+    expect(remainingQuoteLines(lines).map((line) => line.id)).toEqual(["b"]);
   });
 
   it("still prices NM cash from the locked scale", () => {

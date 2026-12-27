@@ -25,3 +25,7 @@ export function formatQuoteId(year: number, seq: number): string {
 export function selectedQuoteLines<T extends { accepted?: boolean }>(lines: T[]): T[] {
   return lines.filter((line) => line.accepted !== false);
 }
+
+export function remainingQuoteLines<T extends { accepted?: boolean }>(lines: T[]): T[] {
+  return lines.filter((line) => line.accepted === false).map((line) => ({ ...line, accepted: true }));
+}

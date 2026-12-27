@@ -136,6 +136,7 @@ export type QuoteLine = {
   scryfallId?: string;
   accepted?: boolean;
   custom?: boolean;
+  linePayout?: PayoutMode;
 };
 
 export type CustomerInfo = {

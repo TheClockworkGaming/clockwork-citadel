@@ -11,12 +11,14 @@ type Period = {
 type Dashboard = {
   current: Period;
   previous: Period;
-  allTime: { revenue: number; profit: number; inventoryValue: number; unrealized: number };
+  allTime: { revenue: number; profit: number; inventoryValue: number; unrealized: number; unrealizedPct: number };
   aging: Record<string, number>;
   games: Record<string, number>;
   needsAttention: { aging: string[]; quotes: string[] };
   quotes: { total: number; accepted: number; acceptanceRate: number };
-  recent: Array<{ id: string; at: string; total: number }>;
+  recent: Array<{ id: string; at: string; total: number; source: string; customerName: string; itemCount: number; payoutType: string }>;
+  topSales: Array<{ stockId: string; name: string; salePrice: number; profit: number }>;
+  topMovers: Array<{ id: string; name: string; delta: number; pct: number; currentMarket: number; buyMarket: number }>;
   goals: { buySpendCap: number; revenueGoal: number; profitGoal: number; sellThroughTarget: number };
 };
 
@@ -60,6 +62,7 @@ export function DashboardPanel() {
   if (!data) return <section className="panel"><p className="muted">Loading dashboard…</p></section>;
 
   const delta = data.current.combined.profit - data.previous.combined.profit;
+  const unrealizedLabel = `${data.allTime.unrealized >= 0 ? "+" : ""}${formatMoney(data.allTime.unrealized)} (${data.allTime.unrealizedPct}%)`;
 
   return (
     <section className="panel">
@@ -95,11 +98,29 @@ export function DashboardPanel() {
       ))}
       <h3>All-time</h3>
       <p className="money">Revenue {formatMoney(data.allTime.revenue)} · Profit {formatMoney(data.allTime.profit)}</p>
-      <p className="money">Inventory {formatMoney(data.allTime.inventoryValue)} · Unrealized {formatMoney(data.allTime.unrealized)}</p>
+      <p className="money">Inventory {formatMoney(data.allTime.inventoryValue)} · Unrealized {unrealizedLabel}</p>
       <h3>Aging</h3>
       <div className="price-sync-counts">
-        {Object.entries(data.aging).map(([key, value]) => <span key={key}>{key} · {value}</span>)}
+        {Object.entries(data.aging).map(([key, value]) => <span key={key}>{key}d · {value}</span>)}
       </div>
+      <h3>Top Movers</h3>
+      {data.topMovers.length === 0 ? <p className="muted">No in-stock movers yet.</p> : null}
+      {data.topMovers.map((item) => (
+        <div className="card-row" key={item.id}>
+          <span>{item.name}</span>
+          <span className={`money ${item.delta >= 0 ? "good-text" : "bad-text"}`}>
+            {item.delta >= 0 ? "+" : ""}{formatMoney(item.delta)} ({item.pct}%)
+          </span>
+        </div>
+      ))}
+      <h3>Top Sales</h3>
+      {data.topSales.length === 0 ? <p className="muted">No sales recorded yet.</p> : null}
+      {data.topSales.map((sale) => (
+        <div className="card-row" key={`${sale.stockId}-${sale.salePrice}`}>
+          <span>{sale.name}</span>
+          <span className="money">{formatMoney(sale.salePrice)} · profit {formatMoney(sale.profit)}</span>
+        </div>
+      ))}
       <h3>Games</h3>
       <div className="price-sync-counts">
         {Object.entries(data.games).map(([key, value]) => <span key={key}>{key} · {value}</span>)}
@@ -111,7 +132,12 @@ export function DashboardPanel() {
       <p className="money">{data.quotes.accepted}/{data.quotes.total} accepted · {data.quotes.acceptanceRate}%</p>
       <h3>Recent activity</h3>
       {data.recent.map((item) => (
-        <div className="card-row" key={item.id}><span>{item.id}</span><span className="money">{formatMoney(item.total)}</span></div>
+        <div className="card-row" key={item.id}>
+          <span>
+            {item.source} · {item.customerName || "Walk-in"} · {item.itemCount} {item.itemCount === 1 ? "item" : "items"} · {item.payoutType}
+          </span>
+          <span className="money">{formatMoney(item.total)}</span>
+        </div>
       ))}
       <button className="btn" onClick={() => setGoalsOpen(true)}>Set Monthly Goals</button>
       {goals.revenueGoal ? (

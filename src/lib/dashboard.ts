@@ -1,5 +1,6 @@
 import { ageDays } from "./inventory-aging";
 import { listQuotes } from "./quotes-store";
+import { sourceBadge } from "./stock-intake";
 import { listStock } from "./stock-store";
 import { listAllBuys } from "./store";
 import { sql } from "./db";
@@ -40,6 +41,11 @@ function categoryOf(kind: string): "singles" | "sealed" | "accessories" {
   if (kind === "sealed") return "sealed";
   if (kind === "single" || kind === "slab") return "singles";
   return "accessories";
+}
+
+export function unrealizedPercent(unrealized: number, cost: number): number {
+  if (!cost) return 0;
+  return Math.round((unrealized / cost) * 1000) / 10;
 }
 
 export async function buildDashboard(range: RangeKey, customStart?: string, customEnd?: string) {
@@ -90,20 +96,30 @@ export async function buildDashboard(range: RangeKey, customStart?: string, cust
   const current = period(bounds.start, bounds.end);
   const previous = period(bounds.prevStart, bounds.prevEnd);
   const openStock = stock.filter((item) => item.status !== "sold");
-  const aging = { "0-30": 0, "30-60": 0, "60-90": 0, "90-180": 0, "180-365": 0, "365+": 0 };
+  const aging = { "0-7": 0, "8-30": 0, "31-60": 0, "61-90": 0, "90+": 0 };
   for (const item of openStock) {
     const days = ageDays(item.intakeAt);
-    if (days < 30) aging["0-30"] += item.qty;
-    else if (days < 60) aging["30-60"] += item.qty;
-    else if (days < 90) aging["60-90"] += item.qty;
-    else if (days < 180) aging["90-180"] += item.qty;
-    else if (days < 365) aging["180-365"] += item.qty;
-    else aging["365+"] += item.qty;
+    if (days <= 7) aging["0-7"] += item.qty;
+    else if (days <= 30) aging["8-30"] += item.qty;
+    else if (days <= 60) aging["31-60"] += item.qty;
+    else if (days <= 90) aging["61-90"] += item.qty;
+    else aging["90+"] += item.qty;
   }
   const games: Record<string, number> = {};
   for (const item of openStock) games[item.prefix || "Other"] = (games[item.prefix || "Other"] ?? 0) + item.qty;
   const accepted = quotes.filter((quote) => quote.status === "Accepted").length;
   const goals = await sql<{ value: unknown }>("select value from settings where key = 'monthly_goals'");
+  const inventoryCost = openStock.reduce((sum, item) => sum + item.costPaid * item.qty, 0);
+  const unrealized = openStock.reduce((sum, item) => sum + (item.currentMarket - item.costPaid) * item.qty, 0);
+  const stockById = new Map(stock.map((item) => [item.id, item]));
+  const topMovers = [...openStock]
+    .map((item) => {
+      const delta = Math.round((item.currentMarket - item.buyMarket) * 100) / 100;
+      const pct = item.buyMarket ? Math.round((delta / item.buyMarket) * 1000) / 10 : 0;
+      return { id: item.id, name: item.name, delta, pct, currentMarket: item.currentMarket, buyMarket: item.buyMarket };
+    })
+    .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
+    .slice(0, 6);
 
   return {
     range,
@@ -113,11 +129,18 @@ export async function buildDashboard(range: RangeKey, customStart?: string, cust
       revenue: sales.reduce((sum, sale) => sum + Number(sale.sale_price), 0),
       profit: sales.reduce((sum, sale) => sum + Number(sale.profit), 0),
       inventoryValue: openStock.reduce((sum, item) => sum + item.currentMarket * item.qty, 0),
-      unrealized: openStock.reduce((sum, item) => sum + (item.currentMarket - item.costPaid) * item.qty, 0),
+      unrealized,
+      unrealizedPct: unrealizedPercent(unrealized, inventoryCost),
     },
     aging,
     games,
-    topSales: sales.slice(0, 5).map((sale) => ({ stockId: sale.stock_id, salePrice: Number(sale.sale_price), profit: Number(sale.profit) })),
+    topSales: sales.slice(0, 5).map((sale) => ({
+      stockId: sale.stock_id,
+      name: stockById.get(sale.stock_id)?.name ?? sale.stock_id,
+      salePrice: Number(sale.sale_price),
+      profit: Number(sale.profit),
+    })),
+    topMovers,
     needsAttention: {
       aging: openStock.filter((item) => ageDays(item.intakeAt) >= 90).slice(0, 8).map((item) => item.name),
       quotes: quotes.filter((quote) => quote.status === "Draft" || quote.status === "Sent").slice(0, 8).map((quote) => quote.id),
@@ -127,7 +150,18 @@ export async function buildDashboard(range: RangeKey, customStart?: string, cust
       accepted,
       acceptanceRate: quotes.length ? Math.round((accepted / quotes.length) * 1000) / 10 : 0,
     },
-    recent: buys.slice(0, 8).map((buy) => ({ id: buy.id, at: buy.createdAt, total: buy.payoutTotal })),
+    recent: buys.slice(0, 8).map((buy) => {
+      const match = stock.find((item) => item.sourceBuyId === buy.id);
+      return {
+        id: buy.id,
+        at: buy.createdAt,
+        total: buy.payoutTotal,
+        source: sourceBadge(match?.sourceType, match?.sourceQuoteNumber),
+        customerName: buy.customer.name,
+        itemCount: buy.lines.reduce((sum, line) => sum + line.qty, 0),
+        payoutType: buy.payoutMode,
+      };
+    }),
     goals: goals[0]?.value ?? { buySpendCap: 0, revenueGoal: 0, profitGoal: 0, sellThroughTarget: 0 },
   };
 }

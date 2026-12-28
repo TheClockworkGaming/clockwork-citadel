@@ -3,6 +3,7 @@ import { withTransaction } from "./db";
 import { stockFromBuyLine } from "./stock-intake";
 import { deleteStockItem, listStockByBuy, type StockItem } from "./stock-store";
 import { deleteBuy, getBuy } from "./store";
+import { cancelPublishJobsForBuy } from "./shopify-publish-queue";
 import { syncShopifyAfterStockChanges, type ShopifySyncResult } from "./shopify-unlist";
 import type { BuyRecord } from "./types";
 
@@ -111,6 +112,7 @@ export async function voidBuyAndCleanupShopify(id: string): Promise<{
   const targets = cleanupTargetsFromBuy(buy, stock);
   const remaining = stock.filter((item) => ACTIVE.has(item.status));
   const removed = await withTransaction(async () => {
+    await cancelPublishJobsForBuy(id);
     for (const item of remaining) await deleteStockItem(item.id);
     return deleteBuy(id);
   });

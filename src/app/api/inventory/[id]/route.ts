@@ -1,3 +1,5 @@
+import { skuForStockItem } from "@/lib/catalog-ids";
+import { cancelPublishJobsForLine } from "@/lib/shopify-publish-queue";
 import { syncShopifyAfterStockChange } from "@/lib/shopify-unlist";
 import { deleteStockItem, getStock, updateStockItem } from "@/lib/stock-store";
 import { requireStaff } from "@/lib/staff-auth";
@@ -71,6 +73,7 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   if (!current) return Response.json({ error: "Inventory item not found." }, { status: 404 });
   const removed = await deleteStockItem(id);
   if (!removed) return Response.json({ error: "Inventory item not found." }, { status: 404 });
+  await cancelPublishJobsForLine(current.sourceBuyId, current.sourceLineKey, skuForStockItem(current));
   const shopify = await syncShopifyAfterStockChange(current);
   return Response.json({ ok: true, shopifySynced: shopify.shopifySynced, warning: shopify.warning }, { headers: { "cache-control": "private, no-store" } });
 }

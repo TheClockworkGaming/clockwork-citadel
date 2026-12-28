@@ -175,6 +175,18 @@ export function CitadelApp() {
       .finally(() => setLedgerLoading(false));
   }, [tab, inventoryView]);
 
+  useEffect(() => {
+    const pending = ledger.some((buy) => buy.shopify?.status === "pending" || (buy.shopify?.progress?.pending ?? 0) > 0);
+    if (!pending) return;
+    const timer = window.setInterval(() => {
+      fetch("/api/ledger")
+        .then((r) => r.json())
+        .then((json: { buys: BuyRecord[] }) => setLedger(json.buys ?? []))
+        .catch(() => undefined);
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [ledger]);
+
   const variants = useMemo(() => searchHits ?? [], [searchHits]);
   const filtered = variants;
 
@@ -1057,9 +1069,14 @@ export function CitadelApp() {
                     </Link>
                   ) : null}
                   <div className={buy.shopify?.status === "synced" ? "good-text" : "warn-text"}>
-                    Shopify: {buy.shopify?.status ?? "not synced"}
+                    {buy.shopify?.progress?.total
+                      ? `${buy.shopify.progress.posted} of ${buy.shopify.progress.total} posted to Shopify`
+                      : `Shopify: ${buy.shopify?.status ?? "not synced"}`}
                     {buy.shopify?.error ? ` · ${buy.shopify.error}` : ""}
                   </div>
+                  {buy.shopify?.products?.filter((product) => product.error).map((product) => (
+                    <div className="muted" key={`${buy.id}-${product.lineId}`}>{product.title}: {product.error}</div>
+                  ))}
                   {buy.shopify?.status !== "synced" ? (
                     <button className="btn secondary" style={{ marginTop: 8 }} onClick={() => retryShopify(buy.id)}>
                       Retry Shopify Sync
@@ -1135,7 +1152,9 @@ export function CitadelApp() {
                     <div>
                       <div>{buy.id}</div>
                       <div className={buy.shopify?.status === "synced" ? "good-text" : "warn-text"}>
-                        Shopify: {buy.shopify?.status ?? "not synced"}
+                        {buy.shopify?.progress?.total
+                          ? `${buy.shopify.progress.posted} of ${buy.shopify.progress.total} posted to Shopify`
+                          : `Shopify: ${buy.shopify?.status ?? "not synced"}`}
                         {buy.shopify?.error ? ` · ${buy.shopify.error}` : ""}
                       </div>
                     </div>

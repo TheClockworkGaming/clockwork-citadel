@@ -1,6 +1,7 @@
 import { isUniqueViolation, withTransaction } from "./db";
 import { recordBuyIntoStock, listStockByBuy, type StockItem } from "./stock-store";
 import type { StockSourceType } from "./stock-intake";
+import { enqueuePublishJobsForBuy } from "./shopify-publish-queue";
 import { addInventory, addSealedInventory, getBuyByIdempotencyKey, saveBuy } from "./store";
 import type { BuyRecord, CustomerInfo, PayoutMode, QuoteLine } from "./types";
 
@@ -18,6 +19,7 @@ export async function commitBuy(input: {
   quoteNumber?: string | null;
   loggedBy?: string;
   sourceType?: StockSourceType;
+  enqueueShopify?: boolean;
 }): Promise<{ buy: BuyRecord; stock: StockItem[]; replay: boolean }> {
   const key = input.idempotencyKey?.trim() || null;
   if (key) {
@@ -48,6 +50,7 @@ export async function commitBuy(input: {
         loggedBy: input.loggedBy,
         sourceType: input.sourceType,
       });
+      if (input.enqueueShopify) await enqueuePublishJobsForBuy(buy);
       return { buy, stock, replay: false };
     });
   } catch (error) {

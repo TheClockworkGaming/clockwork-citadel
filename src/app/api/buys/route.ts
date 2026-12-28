@@ -5,7 +5,7 @@ import { commitBuy } from "@/lib/buy-commit";
 import { buyTotals, validateBuyLines } from "@/lib/buy-validate";
 import { budgetCheck, verifyOwnerPin } from "@/lib/owner-guard";
 import { rateLimit, requireStaff } from "@/lib/staff-auth";
-import { syncBuyToShopify } from "@/lib/shopify-sync";
+import { kickPublishWorker } from "@/lib/shopify-publish-worker";
 import { shopifyMode } from "@/lib/shopify";
 import type { StockSourceType } from "@/lib/stock-intake";
 import { getCopyCounts } from "@/lib/stock-store";
@@ -22,10 +22,7 @@ function asLines(value: unknown): QuoteLine[] | null {
 
 async function runShopifySync(buyId: string, email: string, sourceType: StockSourceType) {
   try {
-    const { getBuy } = await import("@/lib/store");
-    const buy = await getBuy(buyId);
-    if (!buy) return;
-    await syncBuyToShopify(buy);
+    await kickPublishWorker();
   } catch (error) {
     await updateBuyShopify(buyId, {
       status: "failed",
@@ -81,6 +78,8 @@ export async function POST(request: Request) {
   const quoteNumber = body?.sourceQuoteNumber && /^Q-\d{4}-\d{4}$/.test(body.sourceQuoteNumber) ? body.sourceQuoteNumber : null;
   const sourceType: StockSourceType = body?.sourceType === "quote" || quoteNumber ? "quote" : "quick_buy";
   const idempotencyKey = String(body?.idempotencyKey ?? "").trim().slice(0, 80) || null;
+  const dryRun = await getDryRun();
+  const skipShopify = Boolean(body?.skipShopify || dryRun);
 
   const committed = await commitBuy({
     id,
@@ -101,10 +100,8 @@ export async function POST(request: Request) {
     quoteNumber,
     loggedBy: identity.email,
     sourceType,
+    enqueueShopify: !skipShopify,
   });
-
-  const dryRun = await getDryRun();
-  const skipShopify = Boolean(body?.skipShopify || dryRun);
   if (committed.replay) {
     return Response.json(
       {
@@ -134,9 +131,7 @@ export async function POST(request: Request) {
     status: "pending",
     error: shopifyMode() === "demo" ? "Shopify credentials are not configured on this server." : undefined,
   });
-  after(() => {
-    void runShopifySync(queued.id, identity.email, sourceType);
-  });
+  after(() => runShopifySync(queued.id, identity.email, sourceType));
   return Response.json(
     { buy: queued, stock: committed.stock, dryRun, shopifyStatus: "queued" },
     { status: 201, headers: { "cache-control": "private, no-store" } },

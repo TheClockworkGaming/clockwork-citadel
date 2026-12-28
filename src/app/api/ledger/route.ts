@@ -1,4 +1,5 @@
 import { requireStaff } from "@/lib/staff-auth";
+import { publishProgressForBuy } from "@/lib/shopify-publish-queue";
 import { listBuys } from "@/lib/store";
 
 export const runtime = "nodejs";
@@ -8,5 +9,18 @@ export async function GET(request: Request) {
   const identity = await requireStaff(request);
   if (identity instanceof Response) return identity;
   const buys = await listBuys();
-  return Response.json({ buys }, { headers: { "cache-control": "private, no-store" } });
+  const withProgress = await Promise.all(
+    buys.map(async (buy) => {
+      const progress = await publishProgressForBuy(buy.id);
+      if (!progress.total) return buy;
+      return {
+        ...buy,
+        shopify: {
+          ...(buy.shopify ?? { status: progress.pending ? "pending" : progress.failed ? "failed" : "synced" }),
+          progress,
+        },
+      };
+    }),
+  );
+  return Response.json({ buys: withProgress }, { headers: { "cache-control": "private, no-store" } });
 }

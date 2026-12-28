@@ -98,6 +98,22 @@ export function isUniqueViolation(error: unknown): boolean {
   return Boolean(error && typeof error === "object" && "code" in error && (error as { code?: string }).code === "23505");
 }
 
+export async function withAdvisoryLock<T>(key: number, fn: () => Promise<T>): Promise<T | null> {
+  if (databaseUrl === "") return fn();
+  const client = await (await getPool()).connect();
+  try {
+    const locked = await client.query<{ locked: boolean }>("select pg_try_advisory_lock($1) as locked", [key]);
+    if (!locked.rows[0]?.locked) return null;
+    try {
+      return await fn();
+    } finally {
+      await client.query("select pg_advisory_unlock($1)", [key]).catch(() => undefined);
+    }
+  } finally {
+    client.release();
+  }
+}
+
 async function startLocal(): Promise<PGlite> {
   const memory = process.env.NODE_ENV === "production" || Boolean(process.env.VITEST);
   const db = new PGlite(memory ? undefined : ".pglite");

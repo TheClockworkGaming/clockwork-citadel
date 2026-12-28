@@ -1,5 +1,6 @@
 import { inventoryToCsv, parseInventoryCsv } from "@/lib/inventory-csv";
 import { listStock, replaceOrMergeStock, stockToCsvRow, updateStockStatus, type StockStatus } from "@/lib/stock-store";
+import { catchUpDailyPriceSync } from "@/lib/price-sync-scheduler";
 import { requireStaff } from "@/lib/staff-auth";
 
 export const runtime = "nodejs";
@@ -8,6 +9,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   const identity = await requireStaff(request);
   if (identity instanceof Response) return identity;
+  catchUpDailyPriceSync();
   const items = await listStock();
   const url = new URL(request.url);
   if (url.searchParams.get("format") === "csv") {

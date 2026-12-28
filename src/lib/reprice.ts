@@ -9,7 +9,7 @@ import type { BuyRecord, Condition, GamePrefix } from "./types";
 export const REPRICE_SCHEDULE_NOTE = "Daily at 8:00 AM ET";
 export const REPRICE_TIME_ZONE = "America/New_York";
 
-export type PriceSyncTrigger = "manual" | "scheduled";
+export type PriceSyncTrigger = "manual" | "auto" | "scheduled";
 export type PriceSyncStatus = "ok" | "partial" | "failed";
 
 export type PriceChange = {
@@ -144,7 +144,7 @@ export function scheduledRepriceDue(now: Date, runs: PriceSyncRun[]): boolean {
   const today = etDateKey(now);
   return !runs.some(
     (run) =>
-      run.trigger === "scheduled" &&
+      (run.trigger === "scheduled" || run.trigger === "auto") &&
       run.finishedAt &&
       run.status !== "failed" &&
       etDateKey(new Date(run.finishedAt)) === today,
@@ -499,14 +499,33 @@ export async function priceSyncStatus(): Promise<{
   scheduleNote: string;
   scheduleDue: boolean;
   apiVersion: string;
+  autoSync: {
+    label: string;
+    todayEt: string;
+    ranToday: boolean;
+    running: boolean;
+    skipReason: string | null;
+  };
 }> {
-  const [history, tracked] = await Promise.all([listPriceSyncRuns(10), listAllBuys().then(trackedSinglesFromBuys)]);
+  const { dailyAutoSyncStatus, AUTO_SYNC_LABEL } = await import("./price-sync-scheduler");
+  const [history, tracked, autoSync] = await Promise.all([
+    listPriceSyncRuns(10),
+    listAllBuys().then(trackedSinglesFromBuys),
+    dailyAutoSyncStatus().catch(() => ({
+      label: AUTO_SYNC_LABEL,
+      todayEt: etDateKey(new Date()),
+      ranToday: false,
+      running: false,
+      skipReason: null,
+    })),
+  ]);
   return {
     latest: history[0] ?? null,
     history,
     trackedCount: tracked.length,
-    scheduleNote: REPRICE_SCHEDULE_NOTE,
+    scheduleNote: AUTO_SYNC_LABEL,
     scheduleDue: scheduledRepriceDue(new Date(), history),
     apiVersion: SHOPIFY_API_VERSION,
+    autoSync,
   };
 }

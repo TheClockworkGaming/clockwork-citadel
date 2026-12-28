@@ -13,7 +13,7 @@ type PriceSyncRun = {
   id: string;
   startedAt: string;
   finishedAt: string | null;
-  trigger: "manual" | "scheduled";
+  trigger: "manual" | "auto" | "scheduled";
   status: "ok" | "partial" | "failed";
   checkedCount: number;
   updatedCount: number;
@@ -30,6 +30,13 @@ type PriceSyncStatus = {
   trackedCount: number;
   scheduleNote: string;
   scheduleDue: boolean;
+  autoSync?: {
+    label: string;
+    todayEt: string;
+    ranToday: boolean;
+    running: boolean;
+    skipReason: string | null;
+  };
 };
 
 function formatEt(value: string | null | undefined): string {
@@ -39,6 +46,10 @@ function formatEt(value: string | null | undefined): string {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(new Date(value));
+}
+
+function triggerLabel(trigger: PriceSyncRun["trigger"] | undefined): string {
+  return trigger === "manual" ? "Manual" : "Auto";
 }
 
 export function PriceSyncPanel() {
@@ -55,14 +66,14 @@ export function PriceSyncPanel() {
     return json;
   }
 
-  async function syncNow(trigger: "manual" | "scheduled") {
+  async function syncNow() {
     setBusy(true);
     setError("");
     try {
       const response = await fetch("/api/shopify/reprice", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ trigger }),
+        body: JSON.stringify({ trigger: "manual" }),
       });
       const json = (await response.json()) as PriceSyncStatus & { error?: string };
       if (!response.ok) throw new Error(json.error ?? "Price sync failed.");
@@ -78,30 +89,21 @@ export function PriceSyncPanel() {
 
   useEffect(() => {
     let cancelled = false;
-    refresh()
-      .then((json) => {
-        if (!cancelled && json.scheduleDue) return syncNow("scheduled");
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Could not load price sync status.");
-      });
+    refresh().catch((err: unknown) => {
+      if (!cancelled) setError(err instanceof Error ? err.message : "Could not load price sync status.");
+    });
     const timer = window.setInterval(() => {
-      refresh()
-        .then((json) => {
-          if (json.scheduleDue) return syncNow("scheduled");
-        })
-        .catch(() => undefined);
+      refresh().catch(() => undefined);
     }, 5 * 60 * 1000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-    // The panel loads once and then checks the daily window while Citadel stays open.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const latest = status?.latest;
   const badge = latest?.status === "ok" ? "live" : latest?.status === "partial" ? "warn" : latest ? "bad" : "warn";
+  const auto = status?.autoSync;
 
   if (!status) {
     return <section className="panel price-sync-panel"><p className="muted">Loading price sync…</p></section>;
@@ -113,23 +115,27 @@ export function PriceSyncPanel() {
         <div>
           <h2 style={{ margin: 0 }}>Price Sync</h2>
           <p className="muted" style={{ margin: "6px 0 0" }}>
-            {status?.scheduleNote ?? "Daily at 8:00 AM ET"} · {status?.trackedCount ?? 0} tracked Shopify singles
+            {auto?.label ?? "Auto-Sync: Daily 8:00 AM ET (Built-in)"} · {status.trackedCount} tracked Shopify singles
           </p>
         </div>
         <span className={`badge ${badge}`}>{latest ? latest.status : "not run"}</span>
       </div>
       <p className="muted">
+        Today {auto?.todayEt ?? ""} · {auto?.running ? "Auto-sync running" : auto?.ranToday ? "Today's auto-sync has run" : "Today's auto-sync has not run yet"}
+        {auto?.skipReason ? ` · ${auto.skipReason}` : ""}
+      </p>
+      <p className="muted">
         Last sync {latest ? `${formatEt(latest.finishedAt ?? latest.startedAt)} ET` : "Never"}
-        {latest ? ` · ${latest.trigger}` : ""}
+        {latest ? ` · ${triggerLabel(latest.trigger)} · ${latest.status}` : ""}
       </p>
       <div className="price-sync-counts">
         <span>Checked {latest?.checkedCount ?? 0}</span>
         <span>Updated {latest?.updatedCount ?? 0}</span>
         <span>Unchanged {latest?.unchangedCount ?? 0}</span>
-        <span>Skipped Sold-Out {latest?.skippedOutOfStockCount ?? 0}</span>
+        <span>Skipped {latest?.skippedOutOfStockCount ?? 0}</span>
         <span>Errors {latest?.errorCount ?? 0}</span>
       </div>
-      <button className="btn" disabled={busy} onClick={() => syncNow("manual")}>
+      <button className="btn" disabled={busy} onClick={() => syncNow()}>
         {busy ? "Syncing prices…" : "Sync Prices Now"}
       </button>
       {error ? <p className="warn-text">{error}</p> : null}
@@ -157,9 +163,9 @@ export function PriceSyncPanel() {
               {entry.title}: {entry.message}
             </p>
           ))}
-          {(status?.history ?? []).slice(1).map((run) => (
+          {(status.history ?? []).slice(1).map((run) => (
             <p className="muted" key={run.id}>
-              {formatEt(run.finishedAt ?? run.startedAt)} ET · {run.trigger} · {run.status} · updated {run.updatedCount}
+              {formatEt(run.finishedAt ?? run.startedAt)} ET · {triggerLabel(run.trigger)} · {run.status} · updated {run.updatedCount}
             </p>
           ))}
         </div>

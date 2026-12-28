@@ -29,7 +29,7 @@ describe("phase 1 quote lifecycle", () => {
       { id: "c" },
     ];
     expect(selectedQuoteLines(lines).map((line) => line.id)).toEqual(["a", "c"]);
-    expect(remainingQuoteLines(lines).map((line) => line.id)).toEqual(["b"]);
+    expect(remainingQuoteLines(lines)).toEqual([{ id: "b", accepted: false }]);
   });
 
   it("still prices NM cash from the locked scale", () => {

@@ -89,6 +89,7 @@ export async function buildDashboard(
     };
     for (const buy of periodBuys) {
       for (const line of buy.lines) {
+        if (game && line.prefix !== game) continue;
         const key = categoryOf(line.kind);
         groups[key].bought += line.qty;
         groups[key].spent += (buy.payoutMode === "cash" ? line.cashEach : line.creditEach) * line.qty;
@@ -119,10 +120,10 @@ export async function buildDashboard(
   const aging = { "0-7": 0, "7-30": 0, "30-60": 0, "60-90": 0, "90+": 0 };
   for (const item of openStock) {
     const days = ageDays(item.intakeAt);
-    if (days <= 7) aging["0-7"] += item.qty;
-    else if (days <= 30) aging["7-30"] += item.qty;
-    else if (days <= 60) aging["30-60"] += item.qty;
-    else if (days <= 90) aging["60-90"] += item.qty;
+    if (days < 7) aging["0-7"] += item.qty;
+    else if (days < 30) aging["7-30"] += item.qty;
+    else if (days < 60) aging["30-60"] += item.qty;
+    else if (days < 90) aging["60-90"] += item.qty;
     else aging["90+"] += item.qty;
   }
   const tcgRows = ["MTG", "PKMN", "RB", "LOR", "OP"].map((prefix) => {
@@ -199,7 +200,7 @@ export async function buildDashboard(
         at: buy.createdAt,
         total: buy.payoutTotal,
         source: sourceBadge(match?.sourceType, match?.sourceQuoteNumber),
-        customerName: buy.customer.name,
+        customerName: buy.customer.name.trim().toLowerCase() === "quick buy" ? "" : buy.customer.name,
         itemCount: buy.lines.reduce((sum, line) => sum + line.qty, 0),
         payoutType: buy.payoutMode,
       };

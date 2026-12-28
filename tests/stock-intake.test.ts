@@ -4,6 +4,7 @@ import { remainingQuoteLines, selectedQuoteLines } from "../src/lib/quote-lifecy
 import { sourceBadge, stockFromBuyLine } from "../src/lib/stock-intake";
 import { buildDashboard } from "../src/lib/dashboard";
 import { insertStock, listStock, recordBuyIntoStock, deleteStockItem, updateStockItem } from "../src/lib/stock-store";
+import { buildDashboard as buildFilteredDashboard } from "../src/lib/dashboard";
 import { saveBuy } from "../src/lib/store";
 import type { BuyRecord, QuoteLine } from "../src/lib/types";
 
@@ -136,6 +137,41 @@ describe("buys flow into stock_items", () => {
     expect(patched?.payoutType).toBe("credit");
     expect(await deleteStockItem(inserted[0]!.id)).toBe(true);
     expect((await listStock()).some((item) => item.id === inserted[0]!.id)).toBe(false);
+
+    const doomed = await recordBuyIntoStock(buy, { sourceType: "quick_buy" });
+    expect(doomed.length).toBeGreaterThan(0);
+    expect(await deleteStockItem(doomed[0]!.id)).toBe(true);
+    expect((await listStock()).some((item) => item.id === doomed[0]!.id || item.sourceBuyId === buy.id)).toBe(false);
+  });
+
+  it("filters period rollup spend by game", async () => {
+    await saveBuy({
+      id: `CWBUY-MTG-${Date.now().toString(36).toUpperCase()}`,
+      payoutMode: "cash",
+      payoutTotal: 10,
+      cashTotal: 10,
+      creditTotal: 12,
+      customer: { name: "MTG Buyer", phone: "", email: "", under18: false },
+      ownerApproval: false,
+      agreementRequired: false,
+      lines: [line({ id: "mtg-line", prefix: "MTG", cashEach: 10, market: 20 })],
+    });
+    await saveBuy({
+      id: `CWBUY-PKM-${Date.now().toString(36).toUpperCase()}`,
+      payoutMode: "cash",
+      payoutTotal: 40,
+      cashTotal: 40,
+      creditTotal: 44,
+      customer: { name: "PKM Buyer", phone: "", email: "", under18: false },
+      ownerApproval: false,
+      agreementRequired: false,
+      lines: [line({ id: "pkm-line", prefix: "PKMN", name: "Pikachu", cashEach: 40, market: 80 })],
+    });
+    const all = await buildFilteredDashboard("all");
+    const mtg = await buildFilteredDashboard("all", undefined, undefined, { game: "MTG" });
+    expect(mtg.current.combined.spent).toBeLessThan(all.current.combined.spent);
+    expect(mtg.current.combined.spent).toBeGreaterThanOrEqual(10);
+    expect(mtg.current.groups.singles.spent).toBe(mtg.current.combined.spent);
   });
 
   it("maps buy lines onto stock intake fields", () => {

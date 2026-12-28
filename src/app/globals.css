@@ -504,22 +504,23 @@ button { cursor: pointer; }
   font-size: 1.1rem;
 }
 
-.quote-list { display: grid; gap: 0; margin-top: 12px; }
+.quote-list { display: grid; gap: 8px; margin-top: 12px; }
 .quote-list-row {
   display: grid;
-  grid-template-columns: 28px 36px minmax(0, 1fr);
-  gap: 8px;
-  align-items: center;
-  min-height: 52px;
-  max-height: 56px;
-  overflow: hidden;
-  padding: 4px 0;
+  grid-template-columns: 28px 42px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  min-height: 0;
+  height: auto;
+  overflow: visible;
+  padding: 8px 0;
   border-bottom: 1px solid var(--brass-line);
 }
-.quote-list-row .card-art { width: 32px; height: 44px; }
-.quote-list-row .quote-line-controls { margin-top: 0; }
-.quote-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.quote-grid-card { min-height: 140px; max-height: 160px; overflow: auto; }
+.quote-list-row .card-art { width: 42px; height: 58px; }
+.quote-list-row .quote-line-controls { margin-top: 6px; }
+.quote-grid { display: grid; gap: 10px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.quote-grid-card { min-height: 0; height: auto; max-height: none; overflow: visible; }
+.print-only { display: none; }
 .quote-sticky-bar {
   position: sticky;
   bottom: 0;
@@ -860,10 +861,30 @@ button { cursor: pointer; }
 }
 
 @media print {
-  body { background: white; color: black; }
-  .citadel-top, .quote-dock, .no-print { display: none !important; }
-  .dymo-label { border: 0; page-break-inside: avoid; }
-  .label-sheet { display: block; }
-  .pull-sheet { display: block; color: #17242c; background: white; }
-  @page { margin: 0.2in; }
+  body { background: white !important; color: black !important; }
+  body * { visibility: hidden !important; }
+  .print-only, .print-only * { visibility: visible !important; }
+  .print-only {
+    display: block !important;
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    color: #17242c;
+    background: white;
+  }
+  .dymo-print, .dymo-print * { visibility: visible !important; }
+  .dymo-print {
+    display: block !important;
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 2in;
+    height: 1in;
+    overflow: hidden;
+    color: #000;
+    background: #fff;
+  }
+  @page { margin: 0.25in; }
 }
+@page dymo { size: 2in 1in; margin: 0; }

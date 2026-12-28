@@ -147,6 +147,7 @@ export function PrintingModal({
                   {finishLabel(group.prefix, finish.finish)}
                 </button>
               ))}
+              {group.finishes.length === 1 ? <span className="badge">{finishLabel(group.prefix, variant.finish)} only</span> : null}
             </div>
 
             <p className="market-label">Condition</p>
@@ -208,11 +209,13 @@ export function PrintingModal({
                   <button
                     type="button"
                     aria-label="Increase quantity"
+                    disabled={qty >= remaining}
                     onClick={() => setQty((value) => Math.min(Math.max(1, remaining), value + 1))}
                   >
                     +
                   </button>
                 </div>
+                {qty >= remaining ? <p className="warn-text">Copy cap reached: max {cap}x {variant.market >= 20 ? "at $20+" : "under $20"}.</p> : null}
                 <label className="muted" style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 10 }}>
                   <input type="checkbox" checked={printLabel} onChange={(e) => setPrintLabel(e.target.checked)} />
                   Print DYMO Label after buy

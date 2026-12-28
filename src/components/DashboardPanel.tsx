@@ -210,7 +210,7 @@ export function DashboardPanel() {
       <h3>Recent activity</h3>
       {data.recent.map((item) => (
         <div className="card-row" key={item.id}>
-          <span>{item.source} · {item.customerName && item.customerName !== "null" ? item.customerName : "Walk-in"} · {item.itemCount} {item.itemCount === 1 ? "item" : "items"} · {item.payoutType}</span>
+          <span>{item.source}{item.customerName && item.customerName !== "null" && item.customerName !== item.source ? ` · ${item.customerName}` : ""} · {item.itemCount} {item.itemCount === 1 ? "item" : "items"} · {item.payoutType}</span>
           <span className="money">{formatMoney(item.total)}</span>
         </div>
       ))}
@@ -244,7 +244,7 @@ export function DashboardPanel() {
             <div className="card-row" key={batch.id}>
               <span>{batch.id} · {batch.itemCount} · {new Date(batch.createdAt).toLocaleString()}{batch.dryRun ? " · dry run" : ""}</span>
               <div className="chip-row">
-                <button className="btn secondary" onClick={() => { setPrintBatch(batch); window.print(); }}>Reprint pull list</button>
+                <button className="btn secondary" onClick={() => { setPrintBatch(batch); window.setTimeout(() => window.print(), 50); }}>Reprint pull list</button>
                 <a className="btn secondary" href={`/api/handoff?batch=${batch.id}&format=csv`}>Download CSV</a>
               </div>
             </div>
@@ -253,7 +253,7 @@ export function DashboardPanel() {
       </section>
 
       {printBatch ? (
-        <section className="pull-sheet">
+        <section className="pull-sheet print-only">
           <h2>Bailey pull list · {printBatch.id}</h2>
           <table>
             <thead><tr><th></th><th>Card</th><th>Set & #</th><th>Finish</th><th>Cond</th><th>Qty</th><th>Barcode</th><th>Days</th><th>Price</th></tr></thead>

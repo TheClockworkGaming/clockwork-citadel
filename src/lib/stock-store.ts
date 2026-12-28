@@ -134,6 +134,10 @@ export async function backfillFromBuys(): Promise<void> {
   const existing = await sql<{ source_buy_id: string | null; source_line_key: string | null }>(
     "select source_buy_id, source_line_key from stock_items where source_buy_id is not null",
   );
+  const deleted = await sql<{ source_buy_id: string; source_line_key: string }>(
+    "select source_buy_id, source_line_key from stock_deletions",
+  );
+  const deletedKeys = new Set(deleted.map((row) => `${row.source_buy_id}::${row.source_line_key}`));
   for (const buy of buys) {
     const rowsForBuy = existing.filter((row) => row.source_buy_id === buy.id);
     const keyed = new Set(rowsForBuy.map((row) => row.source_line_key).filter((key): key is string => Boolean(key)));
@@ -159,6 +163,7 @@ export async function backfillFromBuys(): Promise<void> {
     for (const [index, line] of buy.lines.entries()) {
       const input = stockFromBuyLine(buy, line, index);
       const lineKey = input.sourceLineKey ?? "";
+      if (deletedKeys.has(`${buy.id}::${lineKey}`) || deletedKeys.has(`${buy.id}::${line.id}`)) continue;
       if (keyed.has(lineKey)) continue;
       if (unkeyed > 0) {
         unkeyed -= 1;
@@ -326,8 +331,16 @@ export async function updateStockItem(
 export async function deleteStockItem(id: string): Promise<boolean> {
   const current = await getStock(id);
   if (!current) return false;
+  if (current.sourceBuyId) {
+    await sql(
+      `insert into stock_deletions (source_buy_id, source_line_key) values ($1, $2)
+       on conflict (source_buy_id, source_line_key) do nothing`,
+      [current.sourceBuyId, current.sourceLineKey || current.id],
+    );
+  }
   await sql("delete from stock_items where id = $1", [id]);
-  return true;
+  const gone = await getStock(id);
+  return !gone;
 }
 
 export async function refreshStockMarket(input: {

@@ -24,7 +24,7 @@ export function PrintingList({
             <CardImage src={cardImageSrc(group)} alt={`${group.name} ${group.setName}`} />
             <strong>{group.name}</strong>
             <span className="gallery-meta">
-              {GAMES[group.prefix].name} · {group.setCode || group.setName} #{group.number || "—"}
+              {GAMES[group.prefix].name} · {group.setName || group.setCode} #{group.number || "—"}
             </span>
             <span className="money gallery-price">{formatMoney(finish.market)}</span>
           </button>

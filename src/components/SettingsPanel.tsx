@@ -9,10 +9,12 @@ export function SettingsPanel({
   dryRun = false,
   onDryRun,
   shopifyConnected = false,
+  shopifyPanel,
 }: {
   dryRun?: boolean;
   onDryRun?: (value: boolean) => void;
   shopifyConnected?: boolean;
+  shopifyPanel?: import("react").ReactNode;
 }) {
   const [section, setSection] = useState<Section>("general");
   const [budget, setBudget] = useState({ enabled: false, period: "week" as "week" | "month", amount: 500, pinSet: false });
@@ -80,6 +82,7 @@ export function SettingsPanel({
             />
             Dry Run Mode (Skip Shopify Push)
           </label>
+          {shopifyPanel}
         </div>
       ) : null}
       {section === "budget" ? (

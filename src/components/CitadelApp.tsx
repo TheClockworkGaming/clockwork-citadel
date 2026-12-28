@@ -93,6 +93,7 @@ export function CitadelApp() {
   const [hotlistDefault, setHotlistDefault] = useState(false);
   const [newSetPause, setNewSetPause] = useState(false);
   const [ledger, setLedger] = useState<BuyRecord[]>([]);
+  const [ledgerLoading, setLedgerLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [tamper, setTamper] = useState<boolean[]>(TAMPER_CHECKLIST.map(() => false));
@@ -166,10 +167,12 @@ export function CitadelApp() {
 
   useEffect(() => {
     if (tab !== "inventory" || inventoryView !== "history") return;
+    setLedgerLoading(true);
     fetch("/api/ledger")
       .then((r) => r.json())
       .then((json: { buys: BuyRecord[] }) => setLedger(json.buys ?? []))
-      .catch(() => setLedger([]));
+      .catch(() => setLedger([]))
+      .finally(() => setLedgerLoading(false));
   }, [tab, inventoryView]);
 
   const variants = useMemo(() => searchHits ?? [], [searchHits]);
@@ -310,7 +313,7 @@ export function CitadelApp() {
           creditEach: linePayout === "credit" && paidEach != null ? paidEach : credit.offer,
           scaleCashEach: cash.offer,
           scaleCreditEach: credit.offer,
-          priceEdited: paidEach != null,
+          priceEdited: paidEach != null && roundMoney(paidEach) !== roundMoney(linePayout === "credit" ? credit.offer : cash.offer),
           linePayout: linePayout ?? payout,
           bulk: cash.bulk,
           paused: cash.paused,
@@ -642,7 +645,7 @@ export function CitadelApp() {
       const shopify = buy.shopify?.status === "synced"
         ? `${synced}/${total} synced to Shopify POS`
         : buy.shopify?.status === "skipped"
-          ? "Shopify push skipped"
+          ? (buy.shopify?.error?.includes("Dry Run") ? "Dry Run ON — Shopify push skipped" : "Shopify push skipped")
           : `Shopify sync failed: ${buy.shopify?.error ?? "retry from Buy History"}`;
       setToast({ buyId: buy.id, printLabel: input.printLabel !== false, shopify });
       if (buy.agreementRequired || buy.ownerApproval) setCompletion(buy);
@@ -956,8 +959,8 @@ export function CitadelApp() {
                     </div>
                     <div style={{ textAlign: "right" }}>
                       <div className="money">{cash.accepted ? formatMoney(payout === "cash" ? cash.offer : credit.offer) : "Pass"}</div>
-                      <button className="btn" style={{ marginTop: 8 }} disabled={!cash.accepted} onClick={() => addSlab(slab)}>
-                        Add
+                      <button className="btn" style={{ marginTop: 8, opacity: cash.accepted ? 1 : 0.45 }} disabled={!cash.accepted} onClick={() => addSlab(slab)}>
+                        {cash.accepted ? "Add" : "Auto-Pass"}
                       </button>
                     </div>
                   </div>
@@ -1032,7 +1035,8 @@ export function CitadelApp() {
             {inventoryView === "history" ? (
           <section className="panel" style={{ marginTop: 14 }}>
             <h2 style={{ marginTop: 0 }}>Cash ledger</h2>
-            {ledger.length === 0 ? <p className="muted">No completed buys yet. Finish a quote on the Counter tab.</p> : null}
+            {ledgerLoading ? <p className="muted">Loading buy history…</p> : null}
+            {!ledgerLoading && ledger.length === 0 ? <p className="muted">No completed buys yet. Finish a quote on the Counter tab.</p> : null}
             {ledger.map((buy) => (
               <div className="card-row" key={buy.id}>
                 <div>
@@ -1068,7 +1072,11 @@ export function CitadelApp() {
           <div className="modal-backdrop no-print" onClick={() => setSettingsOpen(false)}>
             <div className="modal-card settings-drawer" onClick={(event) => event.stopPropagation()}>
               <button className="modal-close" onClick={() => setSettingsOpen(false)} aria-label="Close settings">×</button>
-              <SettingsPanel dryRun={dryRun} onDryRun={setDryRun} shopifyConnected={shopifyConnected} />
+              <SettingsPanel
+                dryRun={dryRun}
+                onDryRun={setDryRun}
+                shopifyConnected={shopifyConnected}
+                shopifyPanel={(
               <section className="panel" style={{ marginTop: 14 }}>
             <h2 style={{ marginTop: 0 }}>Shopify POS intake</h2>
             <p className="muted">
@@ -1138,6 +1146,8 @@ export function CitadelApp() {
               </pre>
             ) : null}
               </section>
+                )}
+              />
             </div>
           </div>
         ) : null}

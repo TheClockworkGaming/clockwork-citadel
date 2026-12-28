@@ -13,7 +13,7 @@ export function TcgplayerPanel() {
   const [sales, setSales] = useState<Sale[]>([]);
   const [kpis, setKpis] = useState({ listedCount: 0, listedValue: 0, soldTotal: 0, realizedProfit: 0 });
   const [query, setQuery] = useState("");
-  const [aging, setAging] = useState<AgingFilter>("31-60");
+  const [aging, setAging] = useState<AgingFilter>("30-60");
   const [minValue, setMinValue] = useState(5);
   const [csv, setCsv] = useState("");
 
@@ -85,7 +85,7 @@ export function TcgplayerPanel() {
       {view === "recommendations" ? (
         <div style={{ marginTop: 12 }}>
           <div className="chip-row">
-            {(["31-60", "61-90", "90"] as AgingFilter[]).map((value) => (
+            {(["30-60", "60-90", "90"] as AgingFilter[]).map((value) => (
               <button key={value} className={`chip ${aging === value ? "active" : ""}`} onClick={() => setAging(value)}>{value === "90" ? "90+ days" : `${value} days`}</button>
             ))}
           </div>

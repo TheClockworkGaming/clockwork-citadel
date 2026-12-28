@@ -51,6 +51,7 @@ export function QuotesPanel({
 }) {
   const [quotes, setQuotes] = useState<SavedQuote[]>([]);
   const [filter, setFilter] = useState<QuoteStatus | "All">("All");
+  const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const [workspace, setWorkspace] = useState<SavedQuote | null>(null);
 
@@ -100,7 +101,12 @@ export function QuotesPanel({
     );
   }
 
-  const visible = quotes.filter((quote) => filter === "All" || quote.status === filter);
+  const visible = quotes.filter((quote) => {
+    if (filter !== "All" && quote.status !== filter) return false;
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return `${quote.id} ${quote.customerName} ${quote.customerEmail}`.toLowerCase().includes(q);
+  });
 
   return (
     <section className="panel">
@@ -110,6 +116,7 @@ export function QuotesPanel({
           + Quote
         </button>
       </div>
+      <input className="search-field" style={{ marginBottom: 12 }} placeholder="Search quote ID or customer" value={query} onChange={(e) => setQuery(e.target.value)} />
       <div className="chip-row" style={{ marginBottom: 12 }}>
         {(["All", ...QUOTE_STATUSES] as Array<QuoteStatus | "All">).map((status) => (
           <button key={status} className={`chip ${filter === status ? "active" : ""}`} onClick={() => setFilter(status)}>
@@ -124,7 +131,7 @@ export function QuotesPanel({
           <div>
             <strong>{quote.id}</strong>
             <div className="muted">
-              {quote.status} · {clean(quote.customerName, "Walk-in")} · {new Date(quote.updatedAt).toLocaleString()}
+              {[quote.status, clean(quote.customerName) || "Walk-in", new Date(quote.updatedAt).toLocaleDateString()].join(" · ")}
             </div>
             {quoteIsAging(quote.createdAt, quote.status) ? <span className="badge warn">Aging · older than 7 days</span> : null}
           </div>
@@ -252,7 +259,7 @@ function QuoteWorkspace({
         creditEach: linePayout === "credit" && paidEach != null ? paidEach : credit.offer,
         scaleCashEach: cash.offer,
         scaleCreditEach: credit.offer,
-        priceEdited: paidEach != null,
+        priceEdited: paidEach != null && roundMoney(paidEach) !== roundMoney(linePayout === "credit" ? credit.offer : cash.offer),
         bulk: cash.bulk,
         paused: cash.paused,
         ownerApproval: variant.market > 250,
@@ -447,7 +454,38 @@ function QuoteWorkspace({
                   }}>
                     {CONDITIONS.map((condition) => <option key={condition} value={condition}>{condition}</option>)}
                   </select>
-                  <button className="chip" onClick={() => setLines(lines.map((item) => item.id === line.id ? { ...item, finish: /foil/i.test(item.finish ?? "") && !/non/i.test(item.finish ?? "") ? "Normal" : "Foil" } : item))}>
+                  <button className="chip" title="Toggle finish and reprice" onClick={() => {
+                    const nextFinish = /foil/i.test(line.finish ?? "") && !/non/i.test(line.finish ?? "") ? "Normal" : "Foil";
+                    if (!line.name) return;
+                    fetch(`/api/search?q=${encodeURIComponent(line.name)}&game=${encodeURIComponent(line.prefix ?? "ALL")}`)
+                      .then((response) => response.json())
+                      .then((json: { variants?: CardVariant[] }) => {
+                        const match = (json.variants ?? []).find((variant) =>
+                          variant.name === line.name &&
+                          variant.setName === line.setName &&
+                          variant.number === line.number &&
+                          variant.finish.toLowerCase() === nextFinish.toLowerCase(),
+                        );
+                        if (!match || !line.condition || !line.prefix) {
+                          setNotice(`No ${nextFinish} printing or price for ${line.name}.`);
+                          return;
+                        }
+                        const cash = priceSingle({ prefix: line.prefix, market: match.market, condition: line.condition, payout: "cash", hotlist: line.hotlist, newSet: Boolean(match.newSet) });
+                        const credit = priceSingle({ prefix: line.prefix, market: match.market, condition: line.condition, payout: "credit", hotlist: line.hotlist, newSet: Boolean(match.newSet) });
+                        setLines((current) => current.map((item) => item.id === line.id ? {
+                          ...item,
+                          variantId: match.id,
+                          finish: match.finish,
+                          market: match.market,
+                          cashEach: cash.offer,
+                          creditEach: credit.offer,
+                          scaleCashEach: cash.offer,
+                          scaleCreditEach: credit.offer,
+                          priceEdited: false,
+                        } : item));
+                      })
+                      .catch(() => setNotice("Could not reprice that finish."));
+                  }}>
                     {line.prefix && line.finish ? finishLabel(line.prefix, line.finish) : line.finish || "Finish"}
                   </button>
                   <div className="stepper">
@@ -483,7 +521,7 @@ function QuoteWorkspace({
 
       <div className="chip-row" style={{ marginTop: 12 }}>
         <button className="btn" onClick={() => save().catch((err: unknown) => setNotice(err instanceof Error ? err.message : "Save failed"))}>Save Quote</button>
-        <button className="btn secondary" onClick={() => window.print()}>Print</button>
+        <button className="btn secondary" onClick={() => { document.body.classList.add("print-quote"); window.print(); window.setTimeout(() => document.body.classList.remove("print-quote"), 500); }}>Print</button>
         <a className="btn secondary" href={`/quote/${quote.id}`}>Customer View</a>
         <button className="btn secondary" onClick={() => {
           const summary = lines.map((line) => `${line.name ?? line.title} ${line.condition ?? ""} x${line.qty}`).join("%0D%0A");
@@ -517,7 +555,7 @@ function QuoteWorkspace({
               {done.shopify?.status === "synced"
                 ? `${done.shopify.products?.filter((product) => product.productId && !product.error).length ?? 0}/${done.lines.length} synced to Shopify POS`
                 : done.shopify?.status === "skipped"
-                  ? "Shopify push skipped"
+                  ? (done.shopify?.error?.includes("Dry Run") ? "Dry Run ON — Shopify push skipped" : "Shopify push skipped")
                   : `Shopify sync failed: ${done.shopify?.error ?? "retry from Buy History"}`}
             </p>
             <div className="chip-row">
@@ -529,6 +567,28 @@ function QuoteWorkspace({
           </div>
         </div>
       ) : null}
+
+      <section className="print-only print-quote">
+        <h1>Clockwork Gaming</h1>
+        <p>{quote.id} · {customerName || "Walk-in"} · {new Date().toLocaleDateString()}</p>
+        <table>
+          <thead><tr><th>Card</th><th>Finish</th><th>Cond</th><th>Qty</th><th>Cash</th><th>Credit</th></tr></thead>
+          <tbody>
+            {lines.map((line) => (
+              <tr key={line.id}>
+                <td>{line.name ?? line.title} · {line.setName} #{line.number}</td>
+                <td>{line.finish}</td>
+                <td>{line.condition}</td>
+                <td>{line.qty}</td>
+                <td>{formatMoney(line.cashEach * line.qty)}</td>
+                <td>{formatMoney(line.creditEach * line.qty)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p>Cash {formatMoney(lines.reduce((sum, line) => sum + line.cashEach * line.qty, 0))} · Store credit {formatMoney(lines.reduce((sum, line) => sum + line.creditEach * line.qty, 0))}</p>
+        {lines.reduce((sum, line) => sum + line.cashEach * line.qty, 0) > 200 ? <p>Cash payout over $200. Customer signature: ____________________ &nbsp; Date: __________</p> : null}
+      </section>
 
       {openPrinting ? (
         <PrintingModal

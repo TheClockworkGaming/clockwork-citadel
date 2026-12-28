@@ -6,9 +6,9 @@ import { formatSyncBadge } from "../src/lib/sync-badge";
 
 describe("clockwork core", () => {
   it("exposes the v1.2 build badge", () => {
-    expect(BUILD_VERSION).toBe("v1.2");
-    expect(BUILD_TITLE).toBe("Clockwork Core");
-    expect(BUILD_BADGE).toBe("v1.2 · Clockwork Core");
+    expect(BUILD_VERSION).toBe("v1.2.1");
+    expect(BUILD_TITLE).toBe("Clockwork Polish");
+    expect(BUILD_BADGE).toBe("v1.2.1 · Clockwork Polish");
   });
 
   it("sets Shopify available quantity from Citadel stock", () => {

@@ -27,5 +27,5 @@ export function selectedQuoteLines<T extends { accepted?: boolean }>(lines: T[])
 }
 
 export function remainingQuoteLines<T extends { accepted?: boolean }>(lines: T[]): T[] {
-  return lines.filter((line) => line.accepted === false).map((line) => ({ ...line, accepted: true }));
+  return lines.filter((line) => line.accepted === false).map((line) => ({ ...line, accepted: false }));
 }

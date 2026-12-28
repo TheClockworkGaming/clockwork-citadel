@@ -8,6 +8,7 @@ import { ageDays, agingLabel, marketDelta, matchesAging, type AgingFilter } from
 import { sourceBadge } from "@/lib/stock-intake";
 import { cardImageSrc } from "@/lib/printings";
 import { CONDITIONS, type Condition, type GamePrefix, type PayoutMode } from "@/lib/types";
+import { Barcode } from "@/components/Barcode";
 
 type StockItem = {
   id: string;
@@ -83,7 +84,9 @@ export function InventoryPanel({ quoteFilter }: { quoteFilter?: string }) {
 
   async function remove(id: string) {
     if (!window.confirm("Remove this item from the collection?")) return;
-    await fetch(`/api/inventory/${id}`, { method: "DELETE" });
+    const response = await fetch(`/api/inventory/${id}`, { method: "DELETE" });
+    if (!response.ok) return;
+    setItems((current) => current.filter((item) => item.id !== id));
     setOpenId(null);
     await load();
   }
@@ -119,7 +122,7 @@ export function InventoryPanel({ quoteFilter }: { quoteFilter?: string }) {
         ))}
       </div>
       <div className="chip-row" style={{ marginTop: 8 }}>
-        {(["all", "0-7", "8-30", "31-60", "61-90", "90"] as AgingFilter[]).map((value) => (
+        {(["all", "0-7", "7-30", "30-60", "60-90", "90"] as AgingFilter[]).map((value) => (
           <button key={value} className={`chip ${aging === value ? "active" : ""}`} onClick={() => setAging(value)}>
             {value === "all" ? "All ages" : value === "90" ? "90d+" : `${value}d`}
           </button>
@@ -342,11 +345,21 @@ function InventoryDetail({
             <button className="btn secondary" onClick={() => changePrinting()}>Apply printing</button>
             <div className="inventory-detail-actions">
               <button className="btn" onClick={() => save()}>Save Changes</button>
-              <button className="btn secondary" onClick={() => window.print()}>Print DYMO Label</button>
+              <button className="btn secondary" onClick={() => {
+                document.body.classList.add("print-dymo");
+                window.print();
+                window.setTimeout(() => document.body.classList.remove("print-dymo"), 500);
+              }}>Print DYMO Label</button>
               <button className="btn secondary" onClick={onRemove}>Remove from Collection</button>
             </div>
           </div>
         </div>
+      </div>
+      <div className="dymo-print print-only">
+        <div style={{ fontSize: 9, fontWeight: 700 }}>{item.name}</div>
+        <div style={{ fontSize: 8 }}>{item.setName} #{item.number} · {item.finish} · {condition}</div>
+        <Barcode value={item.barcode || item.id} />
+        <div style={{ fontSize: 9 }}>{formatMoney(item.currentMarket)}</div>
       </div>
     </div>
   );

@@ -103,6 +103,10 @@ export function PriceSyncPanel() {
   const latest = status?.latest;
   const badge = latest?.status === "ok" ? "live" : latest?.status === "partial" ? "warn" : latest ? "bad" : "warn";
 
+  if (!status) {
+    return <section className="panel price-sync-panel"><p className="muted">Loading price sync…</p></section>;
+  }
+
   return (
     <section className="panel price-sync-panel">
       <div className="price-sync-head">

@@ -33,7 +33,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className={`${inter.variable} ${cinzel.variable} antialiased`}>{children}</body>
+      <body className={`${inter.variable} ${cinzel.variable} antialiased`}>
+        <div id="root">{children}</div>
+        <div id="print-root" />
+      </body>
     </html>
   );
 }

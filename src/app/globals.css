@@ -867,7 +867,7 @@ button { cursor: pointer; }
 .print-table th,
 .print-table td {
   padding: 6px 10px;
-  border-bottom: 1px solid #17242c;
+  border: 1px solid #17242c;
   text-align: left;
   vertical-align: top;
 }
@@ -876,8 +876,21 @@ button { cursor: pointer; }
   white-space: nowrap;
 }
 
+#print-root { display: none; }
+
+.dymo-print {
+  width: 2in;
+  height: 1in;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  overflow: hidden;
+  color: #000;
+  background: #fff;
+}
+.dymo-print svg { width: 100%; height: auto; max-height: 0.46in; }
+
 @media print {
-  html, body, .citadel-shell, .citadel-main {
+  html, body {
     height: auto !important;
     min-height: 0 !important;
     margin: 0 !important;
@@ -887,19 +900,22 @@ button { cursor: pointer; }
     color: #17242c !important;
   }
   .citadel-top, .quote-dock, .quote-drawer, .quick-toast, .no-print { display: none !important; }
-  body.print-quote .citadel-main > :not(:has(.print-quote)),
-  body.print-pull .citadel-main > :not(:has(.pull-sheet)),
-  body.print-dymo .citadel-main > :not(:has(.dymo-print)),
-  body.print-quote .quote-workspace > :not(.print-quote),
-  body.print-dymo .modal-card > :not(.dymo-print),
-  body.print-dymo .modal-backdrop { background: white !important; }
-  body.print-dymo .citadel-main > :not(:has(.dymo-print)) { display: none !important; }
-  body.print-pull .dashboard-panel > :not(.pull-sheet) { display: none !important; }
-  body.print-dymo .inventory-panel > :not(.modal-backdrop) { display: none !important; }
-  body.print-dymo .inventory-panel .modal-backdrop { display: block !important; position: static !important; background: white !important; padding: 0 !important; }
-  .print-only, .pull-sheet, .dymo-print { display: none !important; }
-  body.print-quote .print-quote,
-  body.print-pull .pull-sheet {
+
+  body[data-printing] > *:not(#print-root),
+  body[data-printing] #root {
+    display: none !important;
+  }
+  body[data-printing] #print-root {
+    display: block !important;
+    position: static !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: white !important;
+    color: #17242c !important;
+  }
+
+  body[data-printing="quote"] #print-root .print-quote,
+  body[data-printing="pull-list"] #print-root .pull-sheet {
     display: block !important;
     position: static !important;
     width: 100%;
@@ -908,18 +924,27 @@ button { cursor: pointer; }
     break-after: avoid;
     page-break-after: avoid;
   }
-  body.print-dymo .dymo-print {
+
+  html:has(body[data-printing="dymo"]),
+  body[data-printing="dymo"],
+  body[data-printing="dymo"] #print-root,
+  body[data-printing="dymo"] #print-root .dymo-print {
     display: block !important;
     position: static !important;
-    width: 2in;
-    height: 1in;
-    overflow: hidden;
-    color: #000;
-    background: #fff;
+    width: 2in !important;
+    height: 1in !important;
+    max-height: 1in !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    color: #000 !important;
+    background: #fff !important;
     break-after: avoid;
     page-break-after: avoid;
-    page: dymo;
   }
+  body[data-printing="dymo"] #print-root .dymo-print {
+    padding: 4px 6px !important;
+  }
+
   @page { margin: 0.25in; }
 }
-@page dymo { size: 2in 1in; margin: 0; }

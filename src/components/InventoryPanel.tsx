@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { CardImage } from "@/components/CardImage";
+import { PrintPortal } from "@/components/PrintPortal";
 import { priceSingle } from "@/lib/buy-scale";
+import { printIsolated } from "@/lib/print";
 import { formatMoney } from "@/lib/money";
 import { ageDays, agingLabel, marketDelta, matchesAging, type AgingFilter } from "@/lib/inventory-aging";
 import { sourceBadge } from "@/lib/stock-intake";
@@ -345,22 +347,20 @@ function InventoryDetail({
             <button className="btn secondary" onClick={() => changePrinting()}>Apply printing</button>
             <div className="inventory-detail-actions">
               <button className="btn" onClick={() => save()}>Save Changes</button>
-              <button className="btn secondary" onClick={() => {
-                document.body.classList.add("print-dymo");
-                window.print();
-                window.setTimeout(() => document.body.classList.remove("print-dymo"), 500);
-              }}>Print DYMO Label</button>
+              <button className="btn secondary" onClick={() => printIsolated("dymo")}>Print DYMO Label</button>
               <button className="btn secondary" onClick={onRemove}>Remove from Collection</button>
             </div>
           </div>
         </div>
       </div>
-      <div className="dymo-print print-only">
-        <div style={{ fontSize: 9, fontWeight: 700 }}>{item.name}</div>
-        <div style={{ fontSize: 8 }}>{item.setName} #{item.number} · {item.finish} · {condition}</div>
-        <Barcode value={item.barcode || item.id} />
-        <div style={{ fontSize: 9 }}>{formatMoney(item.currentMarket)}</div>
-      </div>
+      <PrintPortal>
+        <div className="dymo-print">
+          <div style={{ fontSize: 9, fontWeight: 700 }}>{item.name}</div>
+          <div style={{ fontSize: 8 }}>{item.setName} #{item.number} · {item.finish} · {condition}</div>
+          <Barcode value={item.barcode || item.id} />
+          <div style={{ fontSize: 9 }}>{formatMoney(item.currentMarket)}</div>
+        </div>
+      </PrintPortal>
     </div>
   );
 }

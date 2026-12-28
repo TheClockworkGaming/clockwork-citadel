@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { CardImage } from "@/components/CardImage";
+import { PrintPortal } from "@/components/PrintPortal";
 import { PrintingModal } from "@/components/PrintingModal";
+import { printIsolated } from "@/lib/print";
 import { cashAgreementRequired, copyCapForMarket, priceSingle } from "@/lib/buy-scale";
 import { formatMoney, roundMoney } from "@/lib/money";
 import { cardImageSrc, defaultFinish, finishLabel, groupPrintings, type PrintingGroup } from "@/lib/printings";
@@ -525,7 +527,7 @@ function QuoteWorkspace({
 
       <div className="chip-row" style={{ marginTop: 12 }}>
         <button className="btn" onClick={() => save().catch((err: unknown) => setNotice(err instanceof Error ? err.message : "Save failed"))}>Save Quote</button>
-        <button className="btn secondary" onClick={() => { document.body.classList.add("print-quote"); window.print(); window.setTimeout(() => document.body.classList.remove("print-quote"), 500); }}>Print</button>
+        <button className="btn secondary" onClick={() => printIsolated("quote")}>Print</button>
         <a className="btn secondary" href={`/quote/${quote.id}`}>Customer View</a>
         <button className="btn secondary" onClick={() => {
           const summary = lines.map((line) => `${line.name ?? line.title} ${line.condition ?? ""} x${line.qty}`).join("%0D%0A");
@@ -544,7 +546,7 @@ function QuoteWorkspace({
 
       {status === "Accepted" ? (
         <div className="chip-row" style={{ marginTop: 12 }}>
-          <button className="btn secondary" onClick={() => window.print()}>Print Receipt / Quote</button>
+          <button className="btn secondary" onClick={() => printIsolated("quote")}>Print Receipt / Quote</button>
           <button className="btn secondary" onClick={() => window.print()}>Print DYMO Labels</button>
           <button className="btn secondary" onClick={() => onViewInventory?.()}>View Items in Inventory</button>
         </div>
@@ -572,27 +574,29 @@ function QuoteWorkspace({
         </div>
       ) : null}
 
-      <section className="print-only print-quote">
-        <h1>Clockwork Gaming</h1>
-        <p>{quote.id} · {customerName || "Walk-in"} · {new Date().toLocaleDateString()}</p>
-        <table className="print-table">
-          <thead><tr><th>Card</th><th>Finish</th><th>Cond</th><th className="num">Qty</th><th className="num">Cash</th><th className="num">Credit</th></tr></thead>
-          <tbody>
-            {lines.map((line) => (
-              <tr key={line.id}>
-                <td>{line.name ?? line.title} · {line.setName} #{line.number}</td>
-                <td>{line.finish}</td>
-                <td>{line.condition}</td>
-                <td className="num">{line.qty}</td>
-                <td className="num">{formatMoney(line.cashEach * line.qty)}</td>
-                <td className="num">{formatMoney(line.creditEach * line.qty)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p>Cash {formatMoney(lines.reduce((sum, line) => sum + line.cashEach * line.qty, 0))} · Store credit {formatMoney(lines.reduce((sum, line) => sum + line.creditEach * line.qty, 0))}</p>
-        {lines.reduce((sum, line) => sum + line.cashEach * line.qty, 0) > 200 ? <p>Cash payout over $200. Customer signature: ____________________ &nbsp; Date: __________</p> : null}
-      </section>
+      <PrintPortal>
+        <section className="print-quote">
+          <h1>Clockwork Gaming</h1>
+          <p>{quote.id} · {customerName || "Walk-in"} · {new Date().toLocaleDateString()}</p>
+          <table className="print-table">
+            <thead><tr><th>Card</th><th>Finish</th><th>Cond</th><th className="num">Qty</th><th className="num">Cash</th><th className="num">Credit</th></tr></thead>
+            <tbody>
+              {lines.map((line) => (
+                <tr key={line.id}>
+                  <td>{line.name ?? line.title} · {line.setName} #{line.number}</td>
+                  <td>{line.finish}</td>
+                  <td>{line.condition}</td>
+                  <td className="num">{line.qty}</td>
+                  <td className="num">{formatMoney(line.cashEach * line.qty)}</td>
+                  <td className="num">{formatMoney(line.creditEach * line.qty)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p>Cash {formatMoney(lines.reduce((sum, line) => sum + line.cashEach * line.qty, 0))} · Store credit {formatMoney(lines.reduce((sum, line) => sum + line.creditEach * line.qty, 0))}</p>
+          {lines.reduce((sum, line) => sum + line.cashEach * line.qty, 0) > 200 ? <p>Cash payout over $200. Customer signature: ____________________ &nbsp; Date: __________</p> : null}
+        </section>
+      </PrintPortal>
 
       {openPrinting ? (
         <PrintingModal

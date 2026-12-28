@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { BUILD_BADGE, BUILD_TITLE, BUILD_VERSION } from "../src/lib/build";
 import { handoffCsv, isStaleSingle } from "../src/lib/handoff";
@@ -6,9 +7,37 @@ import { formatSyncBadge } from "../src/lib/sync-badge";
 
 describe("clockwork core", () => {
   it("exposes the v1.2 build badge", () => {
-    expect(BUILD_VERSION).toBe("v1.2.2");
-    expect(BUILD_TITLE).toBe("Print & Audit Polish");
-    expect(BUILD_BADGE).toBe("v1.2.2 · Print & Audit Polish");
+    expect(BUILD_VERSION).toBe("v1.2.3");
+    expect(BUILD_TITLE).toBe("Clean Print");
+    expect(BUILD_BADGE).toBe("v1.2.3 · Clean Print");
+  });
+
+  it("isolates quote, DYMO, and pull-list prints through a body portal", () => {
+    const css = readFileSync("src/app/globals.css", "utf8");
+    const layout = readFileSync("src/app/layout.tsx", "utf8");
+    const printLib = readFileSync("src/lib/print.ts", "utf8");
+    const quotes = readFileSync("src/components/QuotesPanel.tsx", "utf8");
+    const inventory = readFileSync("src/components/InventoryPanel.tsx", "utf8");
+    const dashboard = readFileSync("src/components/DashboardPanel.tsx", "utf8");
+
+    expect(layout).toContain('id="root"');
+    expect(layout).toContain('id="print-root"');
+    expect(css).toContain("body[data-printing] > *:not(#print-root)");
+    expect(css).toContain("body[data-printing] #root");
+    expect(css).toContain("display: none !important");
+    expect(css).toContain('body[data-printing="quote"] #print-root .print-quote');
+    expect(css).toContain('body[data-printing="dymo"] #print-root .dymo-print');
+    expect(css).toContain('html:has(body[data-printing="dymo"])');
+    expect(css).toContain('body[data-printing="pull-list"] #print-root .pull-sheet');
+    expect(printLib).toContain('body.setAttribute("data-printing", mode)');
+    expect(printLib).toContain("afterprint");
+    expect(printLib).toContain("size: 2in 1in");
+    expect(quotes).toContain('printIsolated("quote")');
+    expect(quotes).toContain("<PrintPortal>");
+    expect(inventory).toContain('printIsolated("dymo")');
+    expect(inventory).toContain("<PrintPortal>");
+    expect(dashboard).toContain('printIsolated("pull-list")');
+    expect(dashboard).toContain("<PrintPortal>");
   });
 
   it("sets Shopify available quantity from Citadel stock", () => {

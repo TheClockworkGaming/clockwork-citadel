@@ -19,6 +19,7 @@ type BuyRow = {
   agreement_required: boolean;
   payload: { lines: QuoteLine[] } | string;
   idempotency_key?: string | null;
+  voided_at?: string | Date | null;
 };
 type SettingRow = { key: string; value: unknown };
 
@@ -121,24 +122,25 @@ function toBuy(row: BuyRow): BuyRecord {
     agreementRequired: Boolean(row.agreement_required),
     lines: parsePayload(row.payload).lines ?? [],
     shopify: parsePayload(row.payload).shopify,
+    voidedAt: row.voided_at ? new Date(row.voided_at).toISOString() : null,
   };
 }
 
+const BUY_COLUMNS = `id, created_at, payout_mode, payout_total, cash_total, credit_total,
+            customer_name, customer_phone, customer_email, under_18, owner_approval,
+            agreement_required, payload, voided_at`;
+
 export async function listAllBuys(): Promise<BuyRecord[]> {
   const rows = await sql<BuyRow>(
-    `select id, created_at, payout_mode, payout_total, cash_total, credit_total,
-            customer_name, customer_phone, customer_email, under_18, owner_approval,
-            agreement_required, payload
-     from buys order by created_at desc`,
+    `select ${BUY_COLUMNS}
+     from buys where voided_at is null order by created_at desc`,
   );
   return rows.map(toBuy);
 }
 
 export async function listBuys(): Promise<BuyRecord[]> {
   const rows = await sql<BuyRow>(
-    `select id, created_at, payout_mode, payout_total, cash_total, credit_total,
-            customer_name, customer_phone, customer_email, under_18, owner_approval,
-            agreement_required, payload
+    `select ${BUY_COLUMNS}
      from buys order by created_at desc limit 200`,
   );
   return rows.map(toBuy);
@@ -146,9 +148,7 @@ export async function listBuys(): Promise<BuyRecord[]> {
 
 export async function getBuy(id: string): Promise<BuyRecord | null> {
   const rows = await sql<BuyRow>(
-    `select id, created_at, payout_mode, payout_total, cash_total, credit_total,
-            customer_name, customer_phone, customer_email, under_18, owner_approval,
-            agreement_required, payload
+    `select ${BUY_COLUMNS}
      from buys where id = $1`,
     [id],
   );
@@ -157,9 +157,7 @@ export async function getBuy(id: string): Promise<BuyRecord | null> {
 
 export async function getBuyByIdempotencyKey(key: string): Promise<BuyRecord | null> {
   const rows = await sql<BuyRow>(
-    `select id, created_at, payout_mode, payout_total, cash_total, credit_total,
-            customer_name, customer_phone, customer_email, under_18, owner_approval,
-            agreement_required, payload
+    `select ${BUY_COLUMNS}
      from buys where idempotency_key = $1`,
     [key],
   );
@@ -207,7 +205,7 @@ export async function saveBuy(input: {
 
 export async function sumBuyPayoutsSince(startIso: string): Promise<number> {
   const rows = await sql<{ total: string | number }>(
-    "select coalesce(sum(payout_total), 0) as total from buys where created_at >= $1",
+    "select coalesce(sum(payout_total), 0) as total from buys where created_at >= $1 and voided_at is null",
     [startIso],
   );
   return Number(rows[0]?.total ?? 0);
@@ -215,9 +213,10 @@ export async function sumBuyPayoutsSince(startIso: string): Promise<number> {
 
 export async function deleteBuy(id: string): Promise<boolean> {
   const buy = await getBuy(id);
-  if (!buy) return false;
-  await sql("delete from buys where id = $1", [id]);
-  return !(await getBuy(id));
+  if (!buy || buy.voidedAt) return false;
+  await sql("update buys set voided_at = now() where id = $1 and voided_at is null", [id]);
+  const saved = await getBuy(id);
+  return Boolean(saved?.voidedAt);
 }
 
 export async function updateBuyShopify(id: string, shopify: NonNullable<BuyRecord["shopify"]>): Promise<BuyRecord> {

@@ -158,6 +158,7 @@ export type BuyRecord = {
   agreementRequired: boolean;
   lines: QuoteLine[];
   shopify?: ShopifySyncState;
+  voidedAt?: string | null;
 };
 
 export type ShopifySyncState = {

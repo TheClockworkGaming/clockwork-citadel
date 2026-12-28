@@ -4,7 +4,28 @@ export type SyncBadgeRun = {
   startedAt?: string | null;
 } | null;
 
-export function formatSyncBadge(latest: SyncBadgeRun, now = new Date()): { label: string; live: boolean } {
+export function formatSyncBadge(
+  latest: SyncBadgeRun,
+  now = new Date(),
+  publish?: { pending?: number; failed?: number; posted?: number; updatedAt?: string | null } | null,
+): { label: string; live: boolean } {
+  if (publish && ((publish.pending ?? 0) > 0 || (publish.failed ?? 0) > 0)) {
+    const stamp = publish.updatedAt || latest?.finishedAt || latest?.startedAt;
+    const when = stamp
+      ? new Intl.DateTimeFormat("en-US", {
+          timeZone: "America/New_York",
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+        }).format(new Date(stamp))
+      : "";
+    const status = (publish.failed ?? 0) > 0 ? "Publish failed" : "Publishing";
+    return {
+      label: when ? `Sync: ${status} · ${when} ET` : `Sync: ${status}`,
+      live: false,
+    };
+  }
   if (!latest) return { label: "Sync: Not run", live: false };
   const stamp = latest.finishedAt || latest.startedAt;
   const when = stamp

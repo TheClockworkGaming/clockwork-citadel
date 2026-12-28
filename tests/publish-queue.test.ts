@@ -253,7 +253,7 @@ describe("fast publish queue", () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     await voidBuyAndCleanupShopify(voided.buy.id);
     await drain;
-    expect(await getBuy(voided.buy.id)).toBeNull();
-    expect(shopify.draftShopifyProduct).toHaveBeenCalled();
+    expect((await getBuy(voided.buy.id))?.voidedAt).toBeTruthy();
+    expect((await listPublishJobs(voided.buy.id))[0]?.status).not.toBe("done");
   });
 });

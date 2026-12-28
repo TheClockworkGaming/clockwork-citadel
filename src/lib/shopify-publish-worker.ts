@@ -1,6 +1,6 @@
 import { getDryRun } from "./app-settings";
 import { barcodeFor, skuFor, tcgIdFromVariantId } from "./catalog-ids";
-import { lookupShopifySkus, publishLineToShopify, ShopifyPublishError, shopifyMode } from "./shopify";
+import { isShopifyTimeout, lookupShopifySkus, publishLineToShopify, ShopifyPublishError, shopifyMode } from "./shopify";
 import {
   canRetryJob,
   claimPublishJobs,
@@ -8,8 +8,11 @@ import {
   hasQueuedPublishWork,
   isTransientPublishError,
   listPublishJobs,
+  extendPublishJobLease,
   markPublishJobDone,
   markPublishJobFailed,
+  markPublishJobFailedIfClaimed,
+  publishJobStillClaimed,
   publishProgressForBuy,
   releasePublishJob,
   savePublishJobIds,
@@ -81,10 +84,16 @@ export async function refreshBuyPublishState(buyId: string): Promise<BuyRecord |
   });
 }
 
+async function publishStillAllowed(job: PublishJob): Promise<boolean> {
+  if (!(await publishJobStillClaimed(job.id))) return false;
+  if (!(await buyStillActive(job.buyId))) return false;
+  return true;
+}
+
 async function processJob(job: PublishJob, lookup?: { productId?: string; variantId?: string; inventoryItemId?: string }): Promise<void> {
   const buy = await getBuy(job.buyId);
-  if (!buy) {
-    await markPublishJobFailed(job.id, "Buy was voided before Shopify publish finished.", false, job.attempts);
+  if (!buy || buy.voidedAt || !(await publishStillAllowed(job))) {
+    await markPublishJobFailedIfClaimed(job.id, "Buy was voided before Shopify publish finished.", false, job.attempts);
     return;
   }
   const line = buy.lines.find((entry) => entry.id === job.lineId);
@@ -94,19 +103,24 @@ async function processJob(job: PublishJob, lookup?: { productId?: string; varian
   }
   const variant = await variantForLine(line);
   if (!variant) {
-    await markPublishJobFailed(job.id, "Could not resolve this card for Shopify.", false, job.attempts);
+    await markPublishJobFailedIfClaimed(job.id, "Could not resolve this card for Shopify.", false, job.attempts);
     await refreshBuyPublishState(buy.id);
     return;
   }
 
   const remaining = await remainingQtyForLine(line, variant);
   if (!(await buyStillActive(buy.id)) || remaining <= 0) {
-    await markPublishJobFailed(job.id, "Skipped Shopify push because this card is no longer in stock.", false, job.attempts);
+    await markPublishJobFailedIfClaimed(job.id, "Skipped Shopify push because this card is no longer in stock.", false, job.attempts);
     await refreshBuyPublishState(buy.id);
     return;
   }
 
   try {
+    await extendPublishJobLease(job.id);
+    if (!(await publishStillAllowed(job))) {
+      await markPublishJobFailedIfClaimed(job.id, "Buy was voided before Shopify publish finished.", false, job.attempts);
+      return;
+    }
     const published = await publishLineToShopify({
       variant,
       condition: line.condition as Condition,
@@ -121,9 +135,21 @@ async function processJob(job: PublishJob, lookup?: { productId?: string; varian
       },
       lookup,
       onProgress: async (ids) => {
+        if (!(await publishStillAllowed(job))) throw new Error("Buy was voided before Shopify publish finished.");
+        await extendPublishJobLease(job.id);
         await savePublishJobIds(job.id, { ...ids, stage: "product" });
       },
     });
+    if (!(await publishStillAllowed(job))) {
+      await reconcileAfterShopifyPush({
+        buyId: buy.id,
+        line,
+        variant,
+        productId: published.result?.productId,
+        inventoryItemId: published.result?.inventoryItemId,
+      });
+      return;
+    }
     await savePublishJobIds(job.id, {
       productId: published.result?.productId,
       variantId: published.result?.variantId,
@@ -152,12 +178,35 @@ async function processJob(job: PublishJob, lookup?: { productId?: string; varian
       inventoryItemId: published.result?.inventoryItemId,
     });
     if (reconciled.aborted) {
-      await markPublishJobFailed(job.id, "Buy or stock was removed while Shopify publish was in flight.", false, job.attempts);
+      await markPublishJobFailedIfClaimed(job.id, "Buy or stock was removed while Shopify publish was in flight.", false, job.attempts);
     } else {
       await markPublishJobDone(job.id);
     }
   } catch (error) {
     const partial = error instanceof ShopifyPublishError ? error : undefined;
+    if (!(await publishStillAllowed(job))) {
+      if (partial?.productId) {
+        await reconcileAfterShopifyPush({
+          buyId: buy.id,
+          line,
+          variant,
+          productId: partial.productId,
+          inventoryItemId: partial.inventoryItemId,
+        });
+      }
+      return;
+    }
+    if (isShopifyTimeout(error) || partial?.productId) {
+      const recovered = (await lookupShopifySkus([job.sku]).catch(() => new Map())).get(job.sku);
+      if (recovered?.productId) {
+        await savePublishJobIds(job.id, {
+          productId: recovered.productId,
+          variantId: recovered.variantId,
+          inventoryItemId: recovered.inventoryItemId,
+          stage: "recovered",
+        });
+      }
+    }
     if (partial?.productId) {
       await savePublishJobIds(job.id, {
         productId: partial.productId,
@@ -181,7 +230,7 @@ async function processJob(job: PublishJob, lookup?: { productId?: string; varian
       });
     }
     const message = error instanceof Error ? error.message : "Shopify publish failed";
-    await markPublishJobFailed(job.id, message, isTransientPublishError(message) && canRetryJob(job), job.attempts);
+    await markPublishJobFailedIfClaimed(job.id, message, (isTransientPublishError(message) || isShopifyTimeout(error)) && canRetryJob(job), job.attempts);
   }
   await refreshBuyPublishState(buy.id);
 }
@@ -249,7 +298,7 @@ export async function backfillUnfinishedPublishJobs(): Promise<number> {
   const buys = await listAllBuys();
   let added = 0;
   for (const buy of buys) {
-    if (buy.shopify?.status === "skipped" || buy.shopify?.status === "synced") continue;
+    if (buy.voidedAt || buy.shopify?.status === "skipped" || buy.shopify?.status === "synced") continue;
     const before = (await listPublishJobs(buy.id)).length;
     await enqueuePublishJobsForBuy(buy);
     const jobs = await listPublishJobs(buy.id);

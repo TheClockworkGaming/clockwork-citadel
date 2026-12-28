@@ -14,7 +14,8 @@ export async function remainingQtyForLine(line: BuyRecord["lines"][number], vari
 }
 
 export async function buyStillActive(buyId: string): Promise<boolean> {
-  return Boolean(await getBuy(buyId));
+  const buy = await getBuy(buyId);
+  return Boolean(buy && !buy.voidedAt);
 }
 
 export async function reconcileAfterShopifyPush(input: {

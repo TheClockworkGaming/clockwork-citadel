@@ -207,7 +207,7 @@ describe("day-1 hardening", () => {
     await syncShopifyAfterStockChanges(doomed.map((item) => ({ ...item, shopifyProductId: "gid://shopify/Product/2", shopifyInventoryItemId: "gid://shopify/InventoryItem/2" })));
     expect(shopify.draftShopifyProduct.mock.calls.length + shopify.setShopifyAvailable.mock.calls.length).toBeGreaterThan(1);
     expect((await getCopyCounts())["MTG-CAP1-NORMAL"] ?? 0).toBeLessThan((beforeVoid["MTG-CAP1-NORMAL"] ?? 0) + 1);
-    expect(await getBuy(buy.id)).toBeNull();
+    expect((await getBuy(buy.id))?.voidedAt).toBeTruthy();
     expect(second.id).toBeTruthy();
   });
 

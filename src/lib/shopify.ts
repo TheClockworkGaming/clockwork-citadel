@@ -295,7 +295,7 @@ async function getAccessToken(): Promise<string> {
       client_id: clientId,
       client_secret: clientSecret,
     }),
-    signal: AbortSignal.timeout(9000),
+    signal: AbortSignal.timeout(15000),
   });
   const raw = await response.text();
   let json: { access_token?: string; expires_in?: number; error?: string; error_description?: string } = {};
@@ -335,6 +335,14 @@ function isThrottled(json: { errors?: Array<{ message?: string; extensions?: { c
   return Boolean(json?.errors?.some((error) => /throttl/i.test(error.message ?? "") || error.extensions?.code === "THROTTLED"));
 }
 
+export const SHOPIFY_GRAPHQL_TIMEOUT_MS = 25000;
+
+export function isShopifyTimeout(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  const name = error instanceof Error ? error.name : "";
+  return name === "TimeoutError" || name === "AbortError" || /aborted due to timeout|timed out|timeout/i.test(message);
+}
+
 export async function shopifyGraphql(query: string, variables: Record<string, unknown>, attempt = 0): Promise<unknown> {
   const token = await getAccessToken();
   const response = await fetch(`https://${SHOPIFY_STORE}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`, {
@@ -344,7 +352,7 @@ export async function shopifyGraphql(query: string, variables: Record<string, un
       "X-Shopify-Access-Token": token,
     },
     body: JSON.stringify({ query, variables }),
-    signal: AbortSignal.timeout(9000),
+    signal: AbortSignal.timeout(SHOPIFY_GRAPHQL_TIMEOUT_MS),
   });
   const json = (await response.json().catch(() => null)) as {
     errors?: Array<{ message?: string; extensions?: { code?: string } }>;
@@ -541,54 +549,68 @@ export async function publishLineToShopify(line: ShopifyLineInput): Promise<{
 
   if (!productId || !variantId) {
     const imageUrl = publicImageUrl(line.variant);
-    const created = (await shopifyGraphql(PRODUCT_SET_MUTATION, {
-      synchronous: true,
-      input: {
-        title,
-        handle: citadelHandle(sku),
-        productType: game.productType,
-        vendor: game.vendor,
-        tags: shopifyTags(line.variant.prefix, line.variant.finish, line.condition),
-        status: "ACTIVE",
-        metafields: [
-          {
-            namespace: "custom",
-            key: "distributor",
-            type: "single_line_text_field",
-            value: line.distributor,
-          },
-        ],
-        files: imageUrl ? [{ originalSource: imageUrl, contentType: "IMAGE", alt: line.variant.name }] : undefined,
-        productOptions: [{ name: "Title", values: [{ name: "Default Title" }] }],
-        variants: [
-          {
-            optionValues: [{ optionName: "Title", name: "Default Title" }],
-            price: line.retailPrice.toFixed(2),
-            barcodes: [{ value: barcode }],
-            sku,
-            inventoryItem: { sku, cost: line.cost.toFixed(2), tracked: true },
-            inventoryQuantities: [{ locationId: SHOPIFY_LOCATION_ID, name: "available", quantity: line.quantity }],
-          },
-        ],
-      },
-    })) as {
-      data?: {
-        productSet?: {
-          product?: { id?: string; variants?: { nodes?: Array<{ id?: string; inventoryItem?: { id?: string } }> } };
-          userErrors?: Array<{ message?: string }>;
+    try {
+      const created = (await shopifyGraphql(PRODUCT_SET_MUTATION, {
+        synchronous: true,
+        input: {
+          title,
+          handle: citadelHandle(sku),
+          productType: game.productType,
+          vendor: game.vendor,
+          tags: shopifyTags(line.variant.prefix, line.variant.finish, line.condition),
+          status: "ACTIVE",
+          metafields: [
+            {
+              namespace: "custom",
+              key: "distributor",
+              type: "single_line_text_field",
+              value: line.distributor,
+            },
+          ],
+          productOptions: [{ name: "Title", values: [{ name: "Default Title" }] }],
+          variants: [
+            {
+              optionValues: [{ optionName: "Title", name: "Default Title" }],
+              price: line.retailPrice.toFixed(2),
+              barcodes: [{ value: barcode }],
+              sku,
+              inventoryItem: { sku, cost: line.cost.toFixed(2), tracked: true },
+              inventoryQuantities: [{ locationId: SHOPIFY_LOCATION_ID, name: "available", quantity: line.quantity }],
+            },
+          ],
+        },
+      })) as {
+        data?: {
+          productSet?: {
+            product?: { id?: string; variants?: { nodes?: Array<{ id?: string; inventoryItem?: { id?: string } }> } };
+            userErrors?: Array<{ message?: string }>;
+          };
         };
       };
-    };
-    const product = created.data?.productSet?.product;
-    productId = product?.id;
-    variantId = product?.variants?.nodes?.[0]?.id;
-    inventoryItemId = product?.variants?.nodes?.[0]?.inventoryItem?.id;
-    createdFresh = true;
-    if (!productId || !variantId || created.data?.productSet?.userErrors?.length) {
-      throw new ShopifyPublishError(
-        userErrorMessage(created.data?.productSet?.userErrors, "Shopify productSet failed"),
-        { productId, variantId, inventoryItemId },
-      );
+      const product = created.data?.productSet?.product;
+      productId = product?.id;
+      variantId = product?.variants?.nodes?.[0]?.id;
+      inventoryItemId = product?.variants?.nodes?.[0]?.inventoryItem?.id;
+      createdFresh = true;
+      if (!productId || !variantId || created.data?.productSet?.userErrors?.length) {
+        throw new ShopifyPublishError(
+          userErrorMessage(created.data?.productSet?.userErrors, "Shopify productSet failed"),
+          { productId, variantId, inventoryItemId },
+        );
+      }
+    } catch (error) {
+      const recovered = await findExistingProduct(sku);
+      if (!recovered?.productId || !recovered.variantId) throw error;
+      productId = recovered.productId;
+      variantId = recovered.variantId;
+      inventoryItemId = recovered.inventoryItemId;
+      createdFresh = false;
+    }
+    if (imageUrl && productId) {
+      void shopifyGraphql(PRODUCT_MEDIA_MUTATION, {
+        product: { id: productId },
+        media: [{ originalSource: imageUrl, mediaContentType: "IMAGE", alt: line.variant.name }],
+      }).catch(() => undefined);
     }
   }
 

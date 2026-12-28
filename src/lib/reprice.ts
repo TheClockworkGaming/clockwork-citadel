@@ -494,6 +494,7 @@ export async function refreshOpenStockMarkets(): Promise<number> {
 
 export async function priceSyncStatus(): Promise<{
   latest: PriceSyncRun | null;
+  publish: { pending: number; failed: number; posted: number; updatedAt: string | null };
   history: PriceSyncRun[];
   trackedCount: number;
   scheduleNote: string;
@@ -519,8 +520,11 @@ export async function priceSyncStatus(): Promise<{
       skipReason: null,
     })),
   ]);
+  const { latestPublishSummary } = await import("./shopify-publish-queue");
+  const publish = await latestPublishSummary().catch(() => ({ pending: 0, failed: 0, posted: 0, updatedAt: null }));
   return {
     latest: history[0] ?? null,
+    publish,
     history,
     trackedCount: tracked.length,
     scheduleNote: AUTO_SYNC_LABEL,

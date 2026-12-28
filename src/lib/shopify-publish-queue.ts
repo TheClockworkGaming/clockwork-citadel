@@ -36,7 +36,7 @@ type JobRow = {
   last_error: string | null;
 };
 
-const LEASE_MS = 30_000;
+const LEASE_MS = 180_000;
 const MAX_ATTEMPTS = 8;
 
 function toJob(row: JobRow): PublishJob {
@@ -116,6 +116,24 @@ export async function publishProgressForBuy(buyId: string): Promise<{ posted: nu
   };
 }
 
+export async function latestPublishSummary(): Promise<{ pending: number; failed: number; posted: number; updatedAt: string | null }> {
+  const rows = await sql<{ pending: string; failed: string; posted: string; updated_at: string | Date | null }>(
+    `select
+       count(*) filter (where status in ('queued', 'processing'))::text as pending,
+       count(*) filter (where status = 'failed')::text as failed,
+       count(*) filter (where status = 'done')::text as posted,
+       max(updated_at) as updated_at
+     from shopify_publish_jobs
+     where status <> 'canceled'`,
+  );
+  return {
+    pending: Number(rows[0]?.pending ?? 0),
+    failed: Number(rows[0]?.failed ?? 0),
+    posted: Number(rows[0]?.posted ?? 0),
+    updatedAt: rows[0]?.updated_at ? new Date(rows[0].updated_at).toISOString() : null,
+  };
+}
+
 export async function hasQueuedPublishWork(): Promise<boolean> {
   const rows = await sql<{ n: string }>(
     `select count(*)::text as n from shopify_publish_jobs
@@ -186,11 +204,25 @@ export async function savePublishJobIds(
   );
 }
 
+export async function extendPublishJobLease(id: string): Promise<void> {
+  await sql(
+    `update shopify_publish_jobs
+     set lease_expires_at = $2, updated_at = now()
+     where id = $1 and status = 'processing'`,
+    [id, new Date(Date.now() + LEASE_MS).toISOString()],
+  );
+}
+
+export async function publishJobStillClaimed(id: string): Promise<boolean> {
+  const rows = await sql<{ status: string }>("select status from shopify_publish_jobs where id = $1", [id]);
+  return rows[0]?.status === "processing";
+}
+
 export async function markPublishJobDone(id: string): Promise<void> {
   await sql(
     `update shopify_publish_jobs
      set status = 'done', stage = 'done', last_error = null, lease_expires_at = null, next_retry_at = null, updated_at = now()
-     where id = $1`,
+     where id = $1 and status = 'processing'`,
     [id],
   );
 }
@@ -206,7 +238,22 @@ export async function markPublishJobFailed(id: string, error: string, retry: boo
          next_retry_at = $4,
          updated_at = now()
      where id = $1`,
-    [id, retry ? "failed" : "failed", error, retry ? new Date(Date.now() + delayMs).toISOString() : null],
+    [id, "failed", error, retry ? new Date(Date.now() + delayMs).toISOString() : null],
+  );
+}
+
+export async function markPublishJobFailedIfClaimed(id: string, error: string, retry: boolean, attempts: number): Promise<void> {
+  const delayMs = Math.min(60_000, 500 * 2 ** Math.max(0, attempts - 1));
+  await sql(
+    `update shopify_publish_jobs
+     set status = 'failed',
+         stage = 'failed',
+         last_error = $2,
+         lease_expires_at = null,
+         next_retry_at = $3,
+         updated_at = now()
+     where id = $1 and status = 'processing'`,
+    [id, error, retry ? new Date(Date.now() + delayMs).toISOString() : null],
   );
 }
 

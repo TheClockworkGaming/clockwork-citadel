@@ -107,7 +107,8 @@ export async function voidBuyAndCleanupShopify(id: string): Promise<{
   shopify: ShopifySyncResult;
 }> {
   const buy = await getBuy(id);
-  if (!buy) return { ok: false, missing: true, shopify: { shopifySynced: false } };
+  if (!buy || buy.voidedAt) return { ok: false, missing: true, shopify: { shopifySynced: false } };
+  await cancelPublishJobsForBuy(id);
   const stock = await listStockByBuy(id);
   const targets = cleanupTargetsFromBuy(buy, stock);
   const remaining = stock.filter((item) => ACTIVE.has(item.status));

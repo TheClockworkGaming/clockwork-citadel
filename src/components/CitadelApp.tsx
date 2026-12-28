@@ -149,9 +149,12 @@ export function CitadelApp() {
     const refreshSync = () => {
       fetch("/api/shopify/reprice")
         .then(async (response) => {
-          const json = (await response.json()) as { latest?: { status?: string; finishedAt?: string | null; startedAt?: string | null } | null };
+          const json = (await response.json()) as {
+            latest?: { status?: string; finishedAt?: string | null; startedAt?: string | null } | null;
+            publish?: { pending?: number; failed?: number; posted?: number; updatedAt?: string | null } | null;
+          };
           if (!response.ok) throw new Error("sync");
-          const badge = formatSyncBadge(json.latest ?? null);
+          const badge = formatSyncBadge(json.latest ?? null, new Date(), json.publish ?? null);
           setSyncLabel(badge.label);
           setSyncLive(badge.live);
         })
@@ -1054,8 +1057,10 @@ export function CitadelApp() {
               <div className="card-row" key={buy.id}>
                 <div>
                   <strong>{buy.id}</strong>
+                  {buy.voidedAt ? <span className="badge bad" style={{ marginLeft: 8 }}>Voided</span> : null}
                   <div className="muted">
                     {new Date(buy.createdAt).toLocaleString()} · {buy.payoutMode} · {buy.customer.name || "Walk-in"}
+                    {buy.voidedAt ? ` · voided ${new Date(buy.voidedAt).toLocaleString()}` : ""}
                   </div>
                   {buy.agreementRequired ? (
                     <Link href={`/agreement/${buy.id}`} className="warn-text">
@@ -1071,7 +1076,7 @@ export function CitadelApp() {
                   {buy.shopify?.products?.filter((product) => product.error).map((product) => (
                     <div className="muted" key={`${buy.id}-${product.lineId}`}>{product.title}: {product.error}</div>
                   ))}
-                  {buy.shopify?.status !== "synced" ? (
+                  {!buy.voidedAt && buy.shopify?.status !== "synced" ? (
                     <button className="btn secondary" style={{ marginTop: 8 }} onClick={() => retryShopify(buy.id)}>
                       Retry Shopify Sync
                     </button>
@@ -1079,14 +1084,16 @@ export function CitadelApp() {
                 </div>
                 <div>
                   <div className="money">{formatMoney(buy.payoutTotal)}</div>
+                  {!buy.voidedAt ? (
                   <button className="btn secondary" style={{ marginTop: 8 }} onClick={async () => {
-                    if (!window.confirm(`Void buy ${buy.id}? This removes it from Buy History and Dashboard.`)) return;
+                    if (!window.confirm(`Void buy ${buy.id}? It stays in Buy History as Voided.`)) return;
                     const response = await fetch(`/api/ledger/${buy.id}`, { method: "DELETE" });
                     const json = (await response.json().catch(() => null)) as { warning?: string } | null;
                     if (!response.ok) return;
                     if (json?.warning) window.alert(json.warning);
-                    setLedger((current) => current.filter((item) => item.id !== buy.id));
+                    setLedger((current) => current.map((item) => item.id === buy.id ? { ...item, voidedAt: new Date().toISOString() } : item));
                   }}>Void / Delete</button>
+                  ) : null}
                 </div>
               </div>
             ))}

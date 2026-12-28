@@ -191,7 +191,7 @@ describe("buys flow into stock_items", () => {
     });
     const before = await buildDashboard("all");
     expect(await deleteBuy(id)).toBe(true);
-    expect(await getBuy(id)).toBeNull();
+    expect((await getBuy(id))?.voidedAt).toBeTruthy();
     expect((await listAllBuys()).some((buy) => buy.id === id)).toBe(false);
     const after = await buildDashboard("all");
     expect(after.current.combined.spent).toBeLessThan(before.current.combined.spent);

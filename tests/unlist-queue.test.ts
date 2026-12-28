@@ -106,7 +106,7 @@ describe("unlist queue", () => {
 
     const result = await voidBuyAndCleanupShopify(buy.id);
     expect(result.ok).toBe(true);
-    expect(await getBuy(buy.id)).toBeNull();
+    expect((await getBuy(buy.id))?.voidedAt).toBeTruthy();
     expect(shopify.draftShopifyProduct).toHaveBeenCalledWith(
       "gid://shopify/Product/void-gone",
       "gid://shopify/InventoryItem/void-gone",

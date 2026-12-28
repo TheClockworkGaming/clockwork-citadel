@@ -1,6 +1,6 @@
 import { writeAudit, listAudit } from "@/lib/audit";
 import { redactBackupPayload, staffBudgetSecrets } from "@/lib/backup-redact";
-import { getBudgetSettings, saveBudgetSettings, setOwnerPin } from "@/lib/owner-guard";
+import { claimOwnerIfUnset, getBudgetSettings, ownerAccess, saveBudgetSettings, setOwnerPin } from "@/lib/owner-guard";
 import { sql } from "@/lib/db";
 import { rateLimit, requireStaff } from "@/lib/staff-auth";
 
@@ -24,6 +24,8 @@ export async function GET(request: Request) {
     return Response.json({ entries: await listAudit(url.searchParams.get("q") ?? "") });
   }
   if (url.searchParams.get("backup")) {
+    const denied = await denyUnlessOwner(identity.sub);
+    if (denied) return denied;
     const rows = await sql<{ payload: unknown }>("select payload from backups where id = $1", [url.searchParams.get("backup")]);
     const payload = typeof rows[0]?.payload === "string" ? JSON.parse(rows[0].payload) : rows[0]?.payload;
     return Response.json(redactBackupPayload(payload ?? {}));
@@ -34,11 +36,22 @@ export async function GET(request: Request) {
     await sql("insert into backups (id, kind, payload) values ($1,'daily',$2::jsonb)", [`BAK-D-${today}`, JSON.stringify(await snapshot())]);
   }
   const backups = await sql<{ id: string; created_at: string; kind: string }>("select id, created_at, kind from backups order by created_at desc limit 20");
+  const access = await ownerAccess(identity.sub);
   return Response.json({
     budget: await getBudgetSettings(),
     backups,
-    team: { role: "Owner", email: identity.email },
+    owner: access !== "denied",
+    team: { role: access === "denied" ? "Staff" : "Owner", email: identity.email },
   });
+}
+
+async function denyUnlessOwner(sub: string): Promise<Response | null> {
+  const access = await ownerAccess(sub);
+  if (access === "denied") {
+    return Response.json({ error: "Only the owner can change this." }, { status: 403 });
+  }
+  if (access === "bootstrap") await claimOwnerIfUnset(sub);
+  return null;
 }
 
 export async function POST(request: Request) {
@@ -55,6 +68,10 @@ export async function POST(request: Request) {
     backupId?: string;
     confirm?: string;
   } | null;
+  if (body?.action === "budget" || body?.action === "pin" || body?.action === "backup" || body?.action === "restore") {
+    const denied = await denyUnlessOwner(identity.sub);
+    if (denied) return denied;
+  }
   if (body?.action === "budget") {
     const budget = await saveBudgetSettings({
       enabled: Boolean(body.enabled),

@@ -37,14 +37,33 @@ export async function getBudgetSettings(): Promise<BudgetSettings> {
 }
 
 export async function saveBudgetSettings(input: { enabled: boolean; period: "week" | "month"; amount: number }): Promise<BudgetSettings> {
-  const stored = await readSetting<{ pinHash?: string }>("staff_budget", {});
+  const stored = await readSetting<{ pinHash?: string; ownerSub?: string }>("staff_budget", {});
   await writeSetting("staff_budget", {
     enabled: input.enabled,
     period: input.period,
     amount: input.amount,
     pinHash: stored.pinHash,
+    ownerSub: stored.ownerSub,
   });
   return getBudgetSettings();
+}
+
+export async function getOwnerSub(): Promise<string> {
+  const stored = await readSetting<{ ownerSub?: string }>("staff_budget", {});
+  return typeof stored.ownerSub === "string" ? stored.ownerSub : "";
+}
+
+export async function ownerAccess(sub: string): Promise<"owner" | "bootstrap" | "denied"> {
+  const ownerSub = await getOwnerSub();
+  if (!ownerSub) return "bootstrap";
+  return ownerSub === sub ? "owner" : "denied";
+}
+
+export async function claimOwnerIfUnset(sub: string): Promise<void> {
+  if (!sub) return;
+  const stored = await readSetting<Record<string, unknown>>("staff_budget", {});
+  if (typeof stored.ownerSub === "string" && stored.ownerSub) return;
+  await writeSetting("staff_budget", { ...stored, ownerSub: sub });
 }
 
 export function hashPin(pin: string, salt = randomBytes(16).toString("hex")): string {

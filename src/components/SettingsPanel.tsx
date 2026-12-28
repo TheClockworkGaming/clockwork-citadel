@@ -18,6 +18,7 @@ export function SettingsPanel({
 }) {
   const [section, setSection] = useState<Section>("general");
   const [budget, setBudget] = useState({ enabled: false, period: "week" as "week" | "month", amount: 500, pinSet: false });
+  const [owner, setOwner] = useState(true);
   const [pin, setPin] = useState("");
   const [currentPin, setCurrentPin] = useState("");
   const [audit, setAudit] = useState<Array<{ id: string; createdAt: string; action: string; detail: string }>>([]);
@@ -27,9 +28,10 @@ export function SettingsPanel({
 
   async function load() {
     const response = await fetch("/api/owner");
-    const json = (await response.json()) as { budget?: typeof budget; backups?: typeof backups };
+    const json = (await response.json()) as { budget?: typeof budget; backups?: typeof backups; owner?: boolean };
     if (json.budget) setBudget(json.budget);
     setBackups(json.backups ?? []);
+    setOwner(json.owner !== false);
   }
 
   useEffect(() => {
@@ -96,22 +98,28 @@ export function SettingsPanel({
             <option value="month">Monthly</option>
           </select>
           <input className="field" style={{ marginTop: 8 }} type="number" value={budget.amount} onChange={(e) => setBudget({ ...budget, amount: Number(e.target.value) })} />
-          <button className="btn" style={{ marginTop: 8 }} onClick={async () => {
+          {owner ? <button className="btn" style={{ marginTop: 8 }} onClick={async () => {
             await fetch("/api/owner", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "budget", ...budget }) });
             setNote("Budget saved.");
-          }}>Save budget</button>
-          {budget.pinSet ? (
-            <input className="field" style={{ marginTop: 12 }} inputMode="numeric" maxLength={4} placeholder="Current owner PIN" value={currentPin} onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, "").slice(0, 4))} />
-          ) : null}
-          <input className="field" style={{ marginTop: 12 }} inputMode="numeric" maxLength={4} placeholder="New 4-digit owner PIN" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))} />
-          <button className="btn secondary" style={{ marginTop: 8 }} onClick={async () => {
-            const response = await fetch("/api/owner", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "pin", pin, currentPin }) });
-            const json = (await response.json()) as { error?: string };
-            setPin("");
-            setCurrentPin("");
-            setNote(response.ok ? "Owner PIN saved." : json.error ?? "Could not save the owner PIN.");
-            await load();
-          }}>Save PIN</button>
+          }}>Save budget</button> : <p className="muted">Only the owner can change the staff budget.</p>}
+          {owner ? (
+            <>
+              {budget.pinSet ? (
+                <input className="field" style={{ marginTop: 12 }} inputMode="numeric" maxLength={4} placeholder="Current owner PIN" value={currentPin} onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, "").slice(0, 4))} />
+              ) : null}
+              <input className="field" style={{ marginTop: 12 }} inputMode="numeric" maxLength={4} placeholder="New 4-digit owner PIN" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))} />
+              <button className="btn secondary" style={{ marginTop: 8 }} onClick={async () => {
+                const response = await fetch("/api/owner", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "pin", pin, currentPin }) });
+                const json = (await response.json()) as { error?: string };
+                setPin("");
+                setCurrentPin("");
+                setNote(response.ok ? "Owner PIN saved." : json.error ?? "Could not save the owner PIN.");
+                await load();
+              }}>Save PIN</button>
+            </>
+          ) : (
+            <p className="muted">Only the owner can set the owner PIN.</p>
+          )}
           <p className="muted">{budget.pinSet ? "An owner PIN is set." : "No owner PIN is set yet."}</p>
         </div>
       ) : null}
@@ -124,23 +132,29 @@ export function SettingsPanel({
       ) : null}
       {section === "backups" ? (
         <div style={{ marginTop: 12 }}>
-          <button className="btn" onClick={async () => {
-            const response = await fetch("/api/owner", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "backup" }) });
-            const json = (await response.json()) as { id?: string };
-            setNote(json.id ? `Backup ${json.id} saved.` : "Backup failed.");
-            await load();
-          }}>Save Backup Now</button>
+          {owner ? (
+            <button className="btn" onClick={async () => {
+              const response = await fetch("/api/owner", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "backup" }) });
+              const json = (await response.json()) as { id?: string };
+              setNote(json.id ? `Backup ${json.id} saved.` : "Backup failed.");
+              await load();
+            }}>Save Backup Now</button>
+          ) : (
+            <p className="muted">Only the owner can save, download, or restore backups.</p>
+          )}
           {backups.map((backup) => (
             <div className="card-row" key={backup.id}>
               <span>{backup.id}</span>
-              <div className="chip-row">
-                <a className="btn secondary" href={`/api/owner?backup=${backup.id}`}>Download JSON</a>
-                <button className="btn secondary" onClick={async () => {
-                  if (!window.confirm("Restore this backup? This replaces the current review set.")) return;
-                  await fetch("/api/owner", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "restore", backupId: backup.id, confirm: "RESTORE" }) });
-                  setNote(`Restore confirmed for ${backup.id}.`);
-                }}>Restore from Backup</button>
-              </div>
+              {owner ? (
+                <div className="chip-row">
+                  <a className="btn secondary" href={`/api/owner?backup=${backup.id}`}>Download JSON</a>
+                  <button className="btn secondary" onClick={async () => {
+                    if (!window.confirm("Restore this backup? This replaces the current review set.")) return;
+                    await fetch("/api/owner", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "restore", backupId: backup.id, confirm: "RESTORE" }) });
+                    setNote(`Restore confirmed for ${backup.id}.`);
+                  }}>Restore from Backup</button>
+                </div>
+              ) : null}
             </div>
           ))}
         </div>

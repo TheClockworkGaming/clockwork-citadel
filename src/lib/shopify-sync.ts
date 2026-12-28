@@ -1,7 +1,7 @@
 import { resolveVariant } from "./justtcg";
-import { barcodeFor, tcgIdFromVariantId } from "./catalog-ids";
 import { publishLineToShopify, ShopifyPublishError, shopifyMode } from "./shopify";
-import { lookupShopifyIds, reconcileShopifyQuantity } from "./shopify-unlist";
+import { skuFor, barcodeFor, tcgIdFromVariantId } from "./catalog-ids";
+import { lookupShopifyIds, reconcilePendingUnlistsForPush, reconcileShopifyQuantity } from "./shopify-unlist";
 import { attachShopifyIds, citadelAvailableQty } from "./stock-store";
 import { getBuy, updateBuyShopify } from "./store";
 import type { Condition } from "./types";
@@ -200,6 +200,13 @@ export async function syncBuyToShopify(buy: BuyRecord): Promise<BuyRecord> {
         productId: published.result?.productId,
         inventoryItemId: published.result?.inventoryItemId,
       });
+      await reconcilePendingUnlistsForPush({
+        buyId: buy.id,
+        sku: skuFor(variant.prefix, variant.tcgId, variant.finish, line.condition as Condition),
+        barcode: barcodeFor(variant.prefix, variant.tcgId, variant.finish),
+        productId: published.result?.productId,
+        inventoryItemId: published.result?.inventoryItemId,
+      });
       const finished = {
         lineId: line.id,
         title: line.title,
@@ -228,6 +235,13 @@ export async function syncBuyToShopify(buy: BuyRecord): Promise<BuyRecord> {
           buyId: buy.id,
           line,
           variant,
+          productId: partial.productId,
+          inventoryItemId: partial.inventoryItemId,
+        });
+        await reconcilePendingUnlistsForPush({
+          buyId: buy.id,
+          sku: skuFor(variant.prefix, variant.tcgId, variant.finish, line.condition as Condition),
+          barcode: barcodeFor(variant.prefix, variant.tcgId, variant.finish),
           productId: partial.productId,
           inventoryItemId: partial.inventoryItemId,
         });

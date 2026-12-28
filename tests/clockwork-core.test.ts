@@ -7,9 +7,9 @@ import { formatSyncBadge } from "../src/lib/sync-badge";
 
 describe("clockwork core", () => {
   it("exposes the v1.2 build badge", () => {
-    expect(BUILD_VERSION).toBe("v1.2.3");
-    expect(BUILD_TITLE).toBe("Clean Print");
-    expect(BUILD_BADGE).toBe("v1.2.3 · Clean Print");
+    expect(BUILD_VERSION).toBe("v1.3");
+    expect(BUILD_TITLE).toBe("Day-1 Hardening");
+    expect(BUILD_BADGE).toBe("v1.3 · Day-1 Hardening");
   });
 
   it("isolates quote, DYMO, and pull-list prints through a body portal", () => {
@@ -34,8 +34,8 @@ describe("clockwork core", () => {
     expect(printLib).toContain("size: 2in 1in");
     expect(quotes).toContain('printIsolated("quote")');
     expect(quotes).toContain("<PrintPortal>");
-    expect(inventory).toContain('printIsolated("dymo")');
-    expect(inventory).toContain("<PrintPortal>");
+    expect(inventory).toContain("openDymoPdf");
+    expect(quotes).toContain("openDymoPdf");
     expect(dashboard).toContain('printIsolated("pull-list")');
     expect(dashboard).toContain("<PrintPortal>");
   });

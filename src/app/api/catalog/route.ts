@@ -1,5 +1,6 @@
 import { getCatalog } from "@/lib/justtcg";
-import { getInventory, getNewSetPause, getSealedInventory } from "@/lib/store";
+import { getCopyCounts } from "@/lib/stock-store";
+import { getNewSetPause, getSealedInventory } from "@/lib/store";
 import { SAMPLE_SEALED, SAMPLE_SLABS } from "@/lib/sample-catalog";
 import { shopifyMode } from "@/lib/shopify";
 import { requireStaff } from "@/lib/staff-auth";
@@ -12,7 +13,7 @@ export async function GET(request: Request) {
   if (identity instanceof Response) return identity;
   const [catalog, inventory, sealedInventory, newSetPause] = await Promise.all([
     getCatalog(),
-    getInventory(),
+    getCopyCounts(),
     getSealedInventory(),
     getNewSetPause(),
   ]);

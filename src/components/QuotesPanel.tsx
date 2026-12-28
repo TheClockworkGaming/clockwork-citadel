@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { CardImage } from "@/components/CardImage";
 import { PrintPortal } from "@/components/PrintPortal";
 import { PrintingModal } from "@/components/PrintingModal";
-import { printIsolated } from "@/lib/print";
+import { openDymoPdf, printIsolated } from "@/lib/print";
 import { cashAgreementRequired, copyCapForMarket, priceSingle } from "@/lib/buy-scale";
 import { formatMoney, roundMoney } from "@/lib/money";
 import { cardImageSrc, defaultFinish, finishLabel, groupPrintings, type PrintingGroup } from "@/lib/printings";
@@ -344,6 +344,7 @@ function QuoteWorkspace({
         lines: chosen,
         sourceType: "quote" as const,
         sourceQuoteNumber: quote.id,
+        idempotencyKey: crypto.randomUUID(),
       };
       let response = await fetch("/api/buys", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
       let json = (await response.json()) as { buy?: BuyRecord; error?: string; pinRequired?: boolean };
@@ -547,7 +548,7 @@ function QuoteWorkspace({
       {status === "Accepted" ? (
         <div className="chip-row" style={{ marginTop: 12 }}>
           <button className="btn secondary" onClick={() => printIsolated("quote")}>Print Receipt / Quote</button>
-          <button className="btn secondary" onClick={() => window.print()}>Print DYMO Labels</button>
+          <button className="btn secondary" onClick={() => openDymoPdf({ quoteId: quote.id })}>Print DYMO Labels</button>
           <button className="btn secondary" onClick={() => onViewInventory?.()}>View Items in Inventory</button>
         </div>
       ) : null}
@@ -565,7 +566,7 @@ function QuoteWorkspace({
                   : `Shopify sync failed: ${done.shopify?.error ?? "retry from Buy History"}`}
             </p>
             <div className="chip-row">
-              <button className="btn" onClick={() => window.print()}>Print DYMO Labels</button>
+              <button className="btn" onClick={() => openDymoPdf({ buyId: done.id })}>Print DYMO Labels</button>
               <button className="btn secondary" onClick={() => onViewInventory?.()}>View in Inventory</button>
               {done.agreementRequired ? <a className="btn secondary" href={`/agreement/${done.id}`}>Open Agreement</a> : null}
               <button className="btn secondary" onClick={() => { setDone(null); onBack(); }}>Back to Quotes</button>

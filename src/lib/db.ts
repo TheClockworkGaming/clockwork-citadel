@@ -1,19 +1,43 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 
 const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
 const published = (process.env.CURSOR_APP_ID?.trim() ?? "") !== "";
-const cache = globalThis as unknown as { dbPool?: pg.Pool; dbLocal?: Promise<PGlite> };
+const cache = globalThis as unknown as {
+  dbPool?: pg.Pool;
+  dbLocal?: Promise<PGlite>;
+  citadelBackfill?: Promise<void>;
+  citadelBackfilling?: boolean;
+};
 
-export async function sql<T = Record<string, unknown>>(
-  text: string,
-  params: unknown[] = [],
-): Promise<T[]> {
-  if (databaseUrl !== "") {
-    cache.dbPool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
-    return (await cache.dbPool.query(text, params)).rows as T[];
-  }
+async function ensureLegacyBackfill(): Promise<void> {
+  if (cache.citadelBackfilling) return;
+  cache.citadelBackfill ??= (async () => {
+    cache.citadelBackfilling = true;
+    try {
+      const mod = await import("./stock-store");
+      await mod.ensureLegacyStockBackfill();
+    } finally {
+      cache.citadelBackfilling = false;
+    }
+  })().catch((error: unknown) => {
+    cache.citadelBackfill = undefined;
+    throw error;
+  });
+  await cache.citadelBackfill;
+}
+
+type QueryFn = <T = Record<string, unknown>>(text: string, params?: unknown[]) => Promise<T[]>;
+const txStore = new AsyncLocalStorage<QueryFn>();
+
+async function getPool(): Promise<pg.Pool> {
+  cache.dbPool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
+  return cache.dbPool;
+}
+
+async function getLocal(): Promise<PGlite> {
   const building =
     process.env.npm_lifecycle_event === "build" || process.env.NEXT_PHASE === "phase-production-build";
   if (published && !building) {
@@ -23,7 +47,55 @@ export async function sql<T = Record<string, unknown>>(
     cache.dbLocal = undefined;
     throw error;
   });
-  return (await (await cache.dbLocal).query<T>(text, params)).rows;
+  return cache.dbLocal;
+}
+
+export async function sql<T = Record<string, unknown>>(
+  text: string,
+  params: unknown[] = [],
+): Promise<T[]> {
+  const tx = txStore.getStore();
+  if (tx) return tx<T>(text, params);
+  if (databaseUrl !== "") {
+    await getPool();
+    await ensureLegacyBackfill();
+    return ((await (await getPool()).query(text, params)).rows as T[]);
+  }
+  await getLocal();
+  await ensureLegacyBackfill();
+  return (await (await getLocal()).query<T>(text, params)).rows;
+}
+
+export async function withTransaction<T>(fn: () => Promise<T>): Promise<T> {
+  if (txStore.getStore()) return fn();
+
+  if (databaseUrl !== "") {
+    await ensureLegacyBackfill();
+    const client = await (await getPool()).connect();
+    const query: QueryFn = async <T>(text: string, params: unknown[] = []) => (await client.query(text, params)).rows as T[];
+    try {
+      await client.query("BEGIN");
+      const result = await txStore.run(query, fn);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  const db = await getLocal();
+  await ensureLegacyBackfill();
+  return db.transaction(async (tx) => {
+    const query: QueryFn = async <T>(text: string, params: unknown[] = []) => (await tx.query(text, params)).rows as T[];
+    return txStore.run(query, fn);
+  });
+}
+
+export function isUniqueViolation(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && "code" in error && (error as { code?: string }).code === "23505");
 }
 
 async function startLocal(): Promise<PGlite> {

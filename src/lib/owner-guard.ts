@@ -1,6 +1,6 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { sql } from "./db";
-import { listAllBuys } from "./store";
+import { sumBuyPayoutsSince } from "./store";
 
 export type BudgetSettings = {
   enabled: boolean;
@@ -99,9 +99,7 @@ function periodStart(period: "week" | "month", now = new Date()): Date {
 
 export async function budgetCheck(spend: number, needsOwner: boolean): Promise<{ ok: boolean; reason?: string; remaining: number }> {
   const settings = await getBudgetSettings();
-  const buys = await listAllBuys();
-  const start = periodStart(settings.period).getTime();
-  const used = buys.filter((buy) => new Date(buy.createdAt).getTime() >= start).reduce((sum, buy) => sum + buy.payoutTotal, 0);
+  const used = await sumBuyPayoutsSince(periodStart(settings.period).toISOString());
   const remaining = Math.round((settings.amount - used) * 100) / 100;
   if (needsOwner) return { ok: false, reason: "Owner approval is required for a card over $250.", remaining };
   if (settings.enabled && spend > remaining) {

@@ -160,7 +160,7 @@ export function trackedSinglesFromBuys(buys: BuyRecord[]): TrackedSingle[] {
       if (line && line.kind !== "single") continue;
       const variantId = product.variantId || product.productId;
       if (byVariant.has(variantId)) continue;
-      const tcgplayerId = line?.variantId?.split("-")[1];
+      const tcgplayerId = line?.variantId ? line.variantId.split("-").slice(1, -1).join("-") : undefined;
       byVariant.set(variantId, {
         title: product.title || line?.title || variantId,
         productId: product.productId,

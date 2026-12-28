@@ -1,5 +1,13 @@
 export type PrintMode = "quote" | "dymo" | "pull-list";
 
+export function openDymoPdf(input: { ids?: string[]; buyId?: string; quoteId?: string }): void {
+  const params = new URLSearchParams();
+  if (input.ids?.length) params.set("ids", input.ids.join(","));
+  if (input.buyId) params.set("buyId", input.buyId);
+  if (input.quoteId) params.set("quoteId", input.quoteId);
+  window.open(`/api/labels/pdf?${params.toString()}`, "_blank", "noopener");
+}
+
 const DYMO_PAGE_STYLE = "@media print { @page { size: 2in 1in; margin: 0; } }";
 
 export function printIsolated(mode: PrintMode): void {

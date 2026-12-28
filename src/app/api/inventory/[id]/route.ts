@@ -1,3 +1,4 @@
+import { syncShopifyAfterStockChange } from "@/lib/shopify-unlist";
 import { deleteStockItem, getStock, updateStockItem } from "@/lib/stock-store";
 import { requireStaff } from "@/lib/staff-auth";
 import type { PayoutMode } from "@/lib/types";
@@ -66,7 +67,10 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   if (identity instanceof Response) return identity;
   if (identity.stage === "preview") return Response.json({ error: "Preview sessions cannot change inventory." }, { status: 403 });
   const { id } = await context.params;
+  const current = await getStock(id);
+  if (!current) return Response.json({ error: "Inventory item not found." }, { status: 404 });
   const removed = await deleteStockItem(id);
   if (!removed) return Response.json({ error: "Inventory item not found." }, { status: 404 });
-  return Response.json({ ok: true }, { headers: { "cache-control": "private, no-store" } });
+  const shopify = await syncShopifyAfterStockChange(current);
+  return Response.json({ ok: true, shopifySynced: shopify.shopifySynced, warning: shopify.warning }, { headers: { "cache-control": "private, no-store" } });
 }

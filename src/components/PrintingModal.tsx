@@ -29,6 +29,7 @@ export function PrintingModal({
   onAdd,
   onLogPurchase,
   onStep,
+  busy = false,
 }: {
   group: PrintingGroup;
   payout: PayoutMode;
@@ -40,6 +41,7 @@ export function PrintingModal({
   onAdd: (variant: CardVariant, condition: Condition, qty: number, hotlist: boolean, paidEach?: number, linePayout?: PayoutMode) => void;
   onLogPurchase?: (input: LogPurchaseInput) => void;
   onStep?: (direction: -1 | 1) => void;
+  busy?: boolean;
 }) {
   const initialFinish = defaultFinish(group);
   const [finishId, setFinishId] = useState(initialFinish.id);
@@ -227,7 +229,7 @@ export function PrintingModal({
                 <button
                   className="btn"
                   style={{ width: "100%", marginTop: 14 }}
-                  disabled={remaining < 1 || currentPaid - variant.market > 0.001}
+                  disabled={busy || remaining < 1 || currentPaid - variant.market > 0.001}
                   onClick={() =>
                     onLogPurchase?.({
                       variant,
@@ -241,7 +243,7 @@ export function PrintingModal({
                     })
                   }
                 >
-                  Log Purchase
+                  {busy ? "Logging…" : "Log Purchase"}
                 </button>
                 <button
                   className="btn secondary"

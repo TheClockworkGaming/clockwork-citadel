@@ -1,4 +1,4 @@
-import { barcodeFor } from "./catalog-ids";
+import { barcodeFor, tcgIdFromVariantId } from "./catalog-ids";
 import type { BuyRecord, PayoutMode, QuoteLine } from "./types";
 
 export type StockSourceType = "quick_buy" | "quote" | "receiving" | "import";
@@ -25,6 +25,7 @@ export type StockIntakeInput = {
   loggedBy?: string;
   imageUrl?: string;
   sourceLineKey?: string;
+  variantId?: string;
 };
 
 export function linePayout(line: QuoteLine, fallback: PayoutMode): PayoutMode {
@@ -57,11 +58,11 @@ export function stockFromBuyLine(
   const payout = linePayout(line, buy.payoutMode);
   const inferred = inferBuySource(buy, options.quoteNumber);
   const sourceType = options.sourceType ?? inferred.sourceType;
-  const tcgId = line.variantId?.split("-")[1] ?? "";
+  const tcgId = tcgIdFromVariantId(line.variantId, line.prefix) || line.id;
   const barcode =
-    line.kind === "single" && line.prefix && tcgId && line.finish
-      ? barcodeFor(line.prefix, tcgId, line.finish)
-      : "";
+    line.kind === "single"
+      ? barcodeFor(line.prefix ?? "UNK", tcgId, line.finish ?? "Normal", line.sku || line.id)
+      : barcodeFor(line.prefix ?? "UNK", line.sku || line.id, "SEALED", line.sku || line.id);
   return {
     name: line.name ?? line.title,
     prefix: line.prefix ?? "",
@@ -84,5 +85,6 @@ export function stockFromBuyLine(
     loggedBy: options.loggedBy ?? "",
     imageUrl: line.imageUrl ?? "",
     sourceLineKey: line.id || `${buy.id}-${index}`,
+    variantId: line.variantId ?? "",
   };
 }

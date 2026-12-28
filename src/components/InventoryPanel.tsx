@@ -2,15 +2,13 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { CardImage } from "@/components/CardImage";
-import { PrintPortal } from "@/components/PrintPortal";
 import { priceSingle } from "@/lib/buy-scale";
-import { printIsolated } from "@/lib/print";
+import { openDymoPdf } from "@/lib/print";
 import { formatMoney } from "@/lib/money";
 import { ageDays, agingLabel, marketDelta, matchesAging, type AgingFilter } from "@/lib/inventory-aging";
 import { sourceBadge } from "@/lib/stock-intake";
 import { cardImageSrc } from "@/lib/printings";
 import { CONDITIONS, type Condition, type GamePrefix, type PayoutMode } from "@/lib/types";
-import { Barcode } from "@/components/Barcode";
 
 type StockItem = {
   id: string;
@@ -87,7 +85,9 @@ export function InventoryPanel({ quoteFilter }: { quoteFilter?: string }) {
   async function remove(id: string) {
     if (!window.confirm("Remove this item from the collection?")) return;
     const response = await fetch(`/api/inventory/${id}`, { method: "DELETE" });
+    const json = (await response.json().catch(() => null)) as { warning?: string } | null;
     if (!response.ok) return;
+    if (json?.warning) window.alert(json.warning);
     setItems((current) => current.filter((item) => item.id !== id));
     setOpenId(null);
     await load();
@@ -347,20 +347,12 @@ function InventoryDetail({
             <button className="btn secondary" onClick={() => changePrinting()}>Apply printing</button>
             <div className="inventory-detail-actions">
               <button className="btn" onClick={() => save()}>Save Changes</button>
-              <button className="btn secondary" onClick={() => printIsolated("dymo")}>Print DYMO Label</button>
+              <button className="btn secondary" onClick={() => openDymoPdf({ ids: [item.id] })}>Print DYMO Label</button>
               <button className="btn secondary" onClick={onRemove}>Remove from Collection</button>
             </div>
           </div>
         </div>
       </div>
-      <PrintPortal>
-        <div className="dymo-print">
-          <div style={{ fontSize: 9, fontWeight: 700 }}>{item.name}</div>
-          <div style={{ fontSize: 8 }}>{item.setName} #{item.number} · {item.finish} · {condition}</div>
-          <Barcode value={item.barcode || item.id} />
-          <div style={{ fontSize: 9 }}>{formatMoney(item.currentMarket)}</div>
-        </div>
-      </PrintPortal>
     </div>
   );
 }

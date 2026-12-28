@@ -292,7 +292,7 @@ async function getAccessToken(): Promise<string> {
   return json.access_token;
 }
 
-export async function shopifyGraphql(query: string, variables: Record<string, unknown>): Promise<unknown> {
+export async function shopifyGraphql(query: string, variables: Record<string, unknown>, attempt = 0): Promise<unknown> {
   const token = await getAccessToken();
   const response = await fetch(`https://${SHOPIFY_STORE}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`, {
     method: "POST",
@@ -306,6 +306,11 @@ export async function shopifyGraphql(query: string, variables: Record<string, un
     errors?: Array<{ message?: string }>;
     data?: unknown;
   } | null;
+  if (response.status === 429 && attempt < 3) {
+    const retryAfter = Number(response.headers.get("retry-after") ?? "1");
+    await new Promise((resolve) => setTimeout(resolve, Math.min(8, Math.max(1, retryAfter)) * 1000));
+    return shopifyGraphql(query, variables, attempt + 1);
+  }
   if (!response.ok) {
     throw new Error(`Shopify GraphQL failed (${response.status})`);
   }

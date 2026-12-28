@@ -1,5 +1,5 @@
 import { resolveVariant } from "./justtcg";
-import { barcodeFor } from "./catalog-ids";
+import { barcodeFor, tcgIdFromVariantId } from "./catalog-ids";
 import { publishLineToShopify, ShopifyPublishError, shopifyMode } from "./shopify";
 import { attachShopifyIds, citadelAvailableQty } from "./stock-store";
 import { updateBuyShopify } from "./store";
@@ -24,7 +24,7 @@ async function variantForLine(line: BuyRecord["lines"][number]): Promise<CardVar
     setName: line.setName ?? "",
     setCode: line.setCode ?? "",
     number: line.number ?? "",
-    tcgId: line.variantId?.split("-")[1] ?? line.id,
+    tcgId: tcgIdFromVariantId(line.variantId, line.prefix) || line.id,
     finish: line.finish,
     market: line.market,
     rarity: "",

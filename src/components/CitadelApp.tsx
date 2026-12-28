@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Barcode } from "@/components/Barcode";
 import { PrintingList } from "@/components/PrintingList";
 import { PrintingModal, type LogPurchaseInput } from "@/components/PrintingModal";
 import {
@@ -16,7 +15,7 @@ import {
   SINGLES_SCALE,
   TAMPER_CHECKLIST,
 } from "@/lib/buy-scale";
-import { barcodeFor, shopifyTitle, skuFor } from "@/lib/catalog-ids";
+import { shopifyTitle, skuFor } from "@/lib/catalog-ids";
 import { cardImageSrc, finishLabel, groupPrintings, type PrintingGroup } from "@/lib/printings";
 import { CardImage } from "@/components/CardImage";
 import { CitadelEmblem } from "@/components/CitadelEmblem";
@@ -27,6 +26,7 @@ import { ReceivingPanel } from "@/components/ReceivingPanel";
 import { DashboardPanel } from "@/components/DashboardPanel";
 import { SettingsPanel } from "@/components/SettingsPanel";
 import { BUILD_BADGE } from "@/lib/build";
+import { openDymoPdf } from "@/lib/print";
 import { formatSyncBadge } from "@/lib/sync-badge";
 import { remainingQuoteLines, selectedQuoteLines } from "@/lib/quote-lifecycle";
 import { defaultFinish } from "@/lib/printings";
@@ -97,7 +97,6 @@ export function CitadelApp() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [tamper, setTamper] = useState<boolean[]>(TAMPER_CHECKLIST.map(() => false));
-  const [labelVariant, setLabelVariant] = useState<CardVariant | null>(null);
   const [labelCondition, setLabelCondition] = useState<Condition>("NM");
   const [shopifyPreview, setShopifyPreview] = useState<string>("");
   const [distributor, setDistributor] = useState<"Buylist" | "Trade-In">("Buylist");
@@ -113,7 +112,7 @@ export function CitadelApp() {
   const [dryRun, setDryRun] = useState(false);
   const [quickLog, setQuickLog] = useState(false);
   const [quickPayout, setQuickPayout] = useState<PayoutMode>("cash");
-  const [toast, setToast] = useState<{ buyId: string; printLabel: boolean; shopify: string } | null>(null);
+  const [toast, setToast] = useState<{ buyId: string; printLabel: boolean; shopify: string; stockIds: string[] } | null>(null);
   const [completion, setCompletion] = useState<BuyRecord | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
   const [news, setNews] = useState<Array<{ title: string; url: string }>>([]);
@@ -125,6 +124,7 @@ export function CitadelApp() {
   const [savedQuoteId, setSavedQuoteId] = useState("");
   const [customerView, setCustomerView] = useState(false);
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const purchaseLock = useRef(false);
 
   async function load() {
     const response = await fetch("/api/catalog");
@@ -187,8 +187,9 @@ export function CitadelApp() {
       return;
     }
     setSearching(true);
+    const controller = new AbortController();
     const handle = window.setTimeout(() => {
-      fetch(`/api/search?q=${encodeURIComponent(q)}&game=${encodeURIComponent(game)}`)
+      fetch(`/api/search?q=${encodeURIComponent(q)}&game=${encodeURIComponent(game)}`, { signal: controller.signal })
         .then(async (response) => {
           const json = (await response.json()) as { variants?: CardVariant[]; note?: string; error?: string; fallback?: boolean };
           if (!response.ok) throw new Error(json.error ?? "Search failed");
@@ -205,12 +206,18 @@ export function CitadelApp() {
           }
         })
         .catch((err: unknown) => {
+          if (err instanceof DOMException && err.name === "AbortError") return;
           setSearchHits([]);
           setSearchNote(err instanceof Error ? err.message : "Search failed");
         })
-        .finally(() => setSearching(false));
+        .finally(() => {
+          if (!controller.signal.aborted) setSearching(false);
+        });
     }, 300);
-    return () => window.clearTimeout(handle);
+    return () => {
+      window.clearTimeout(handle);
+      controller.abort();
+    };
   }, [query, game]);
 
   const mixedPayout = lines.some((line) => line.linePayout === "cash" || line.linePayout === "credit");
@@ -492,26 +499,28 @@ export function CitadelApp() {
   }
 
   async function postBuy(payload: Record<string, unknown>) {
+    const idempotencyKey = typeof payload.idempotencyKey === "string" ? payload.idempotencyKey : crypto.randomUUID();
+    const body = { ...payload, idempotencyKey };
     const response = await fetch("/api/buys", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(body),
     });
-      const json = (await response.json()) as { buy?: BuyRecord; error?: string; pinRequired?: boolean; dryRun?: boolean };
+      const json = (await response.json()) as { buy?: BuyRecord; stock?: Array<{ id: string }>; error?: string; pinRequired?: boolean; dryRun?: boolean; shopifyStatus?: string };
     if (json.pinRequired) {
       const pin = window.prompt("Owner override PIN");
       if (!pin) throw new Error(json.error ?? "Owner PIN required");
       const retry = await fetch("/api/buys", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...payload, overridePin: pin }),
+        body: JSON.stringify({ ...body, overridePin: pin }),
       });
-      const retryJson = (await retry.json()) as { buy?: BuyRecord; error?: string };
+      const retryJson = (await retry.json()) as { buy?: BuyRecord; stock?: Array<{ id: string }>; error?: string; shopifyStatus?: string };
       if (!retry.ok || !retryJson.buy) throw new Error(retryJson.error ?? "Could not complete the buy.");
-      return retryJson.buy;
+      return { buy: retryJson.buy, stock: retryJson.stock ?? [], shopifyStatus: retryJson.shopifyStatus };
     }
     if (!response.ok || !json.buy) throw new Error(json.error ?? "Could not complete the buy.");
-    return json.buy;
+    return { buy: json.buy, stock: json.stock ?? [], shopifyStatus: json.shopifyStatus };
   }
 
   async function completeBuy() {
@@ -520,13 +529,14 @@ export function CitadelApp() {
     setBusy(true);
     setNotice("");
     try {
-      const buy = await postBuy({
+      const posted = await postBuy({
         payoutMode: payout,
         customer,
         lines: chosen,
         sourceType: savedQuoteId ? "quote" : "quick_buy",
         sourceQuoteNumber: savedQuoteId || null,
       });
+      const buy = posted.buy;
       const remaining = remainingQuoteLines(lines);
       setLines(remaining);
       if (!remaining.length) setCustomer(emptyCustomer);
@@ -551,7 +561,14 @@ export function CitadelApp() {
         });
         if (!remaining.length) setSavedQuoteId("");
       }
-      await load();
+      setData((current) => {
+        if (!current) return current;
+        const inventory = { ...current.inventory };
+        for (const line of chosen) {
+          if (line.kind === "single" && line.variantId) inventory[line.variantId] = (inventory[line.variantId] ?? 0) + line.qty;
+        }
+        return { ...current, inventory };
+      });
       setCompletion(buy);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Buy failed");
@@ -570,6 +587,8 @@ export function CitadelApp() {
     printLabel?: boolean;
     syncShopify?: boolean;
   }) {
+    if (purchaseLock.current) return;
+    purchaseLock.current = true;
     const variant = input.variant;
     const nextCondition = input.condition ?? "NM";
     const qty = input.qty ?? 1;
@@ -578,6 +597,7 @@ export function CitadelApp() {
     const cap = copyCapForMarket(variant.market);
     if (inventory + qty > cap) {
       setNotice(`Copy cap: ${variant.name} ${variant.finish} is already at ${cap}x.`);
+      purchaseLock.current = false;
       return;
     }
     const cash = priceSingle({ prefix: variant.prefix, market: variant.market, condition: nextCondition, payout: "cash", hotlist: input.hotlist, newSet: Boolean(variant.newSet), newSetPause });
@@ -586,20 +606,27 @@ export function CitadelApp() {
     const creditEach = input.paidEach != null && payoutMode === "credit" ? input.paidEach : credit.offer;
     if (cashEach - variant.market > 0.001 || creditEach - variant.market > 0.001) {
       setNotice("Offer cannot exceed market price.");
+      purchaseLock.current = false;
       return;
     }
     const offer = payoutMode === "cash" ? cashEach : creditEach;
     if (variant.market > 250 || offer > 250) {
       const proceed = window.confirm("This buy needs owner approval because a card or payout is over $250.");
-      if (!proceed) return;
+      if (!proceed) {
+        purchaseLock.current = false;
+        return;
+      }
     }
     if (payoutMode === "cash" && cashEach * qty > 200) {
       const proceed = window.confirm("Cash payout is over $200. A purchase agreement will open after intake.");
-      if (!proceed) return;
+      if (!proceed) {
+        purchaseLock.current = false;
+        return;
+      }
     }
     setBusy(true);
     try {
-      const buy = await postBuy({
+      const posted = await postBuy({
         payoutMode,
         customer: { name: "Quick Buy", phone: "", email: "", under18: false },
         sourceType: "quick_buy",
@@ -636,22 +663,32 @@ export function CitadelApp() {
           linePayout: payoutMode,
         }],
       });
+      const buy = posted.buy;
+      const stockIds = posted.stock.map((item) => item.id);
       setQuery("");
       searchRef.current?.focus();
       setOpenPrinting(null);
-      await load();
-      const synced = buy.shopify?.products?.filter((product) => product.productId && !product.error).length ?? 0;
-      const total = buy.lines.length;
-      const shopify = buy.shopify?.status === "synced"
-        ? `${synced}/${total} synced to Shopify POS`
-        : buy.shopify?.status === "skipped"
-          ? (buy.shopify?.error?.includes("Dry Run") ? "Dry Run ON — Shopify push skipped" : "Shopify push skipped")
-          : `Shopify sync failed: ${buy.shopify?.error ?? "retry from Buy History"}`;
-      setToast({ buyId: buy.id, printLabel: input.printLabel !== false, shopify });
+      setData((current) => {
+        if (!current) return current;
+        return {
+          ...current,
+          inventory: { ...current.inventory, [variant.id]: (current.inventory[variant.id] ?? 0) + qty },
+        };
+      });
+      const shopify = posted.shopifyStatus === "queued"
+        ? "Shopify sync queued"
+        : posted.shopifyStatus === "dry_run" || buy.shopify?.status === "skipped"
+          ? (buy.shopify?.error?.includes("Dry Run") || posted.shopifyStatus === "dry_run" ? "Dry Run ON — Shopify push skipped" : "Shopify push skipped")
+          : buy.shopify?.status === "synced"
+            ? "Synced to Shopify POS"
+            : `Shopify sync failed: ${buy.shopify?.error ?? "retry from Buy History"}`;
+      setToast({ buyId: buy.id, printLabel: input.printLabel !== false, shopify, stockIds });
+      if (input.printLabel !== false && stockIds.length) openDymoPdf({ ids: stockIds });
       if (buy.agreementRequired || buy.ownerApproval) setCompletion(buy);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Quick Buy failed");
     } finally {
+      purchaseLock.current = false;
       setBusy(false);
     }
   }
@@ -687,7 +724,6 @@ export function CitadelApp() {
     });
     const json = await response.json();
     setShopifyPreview(JSON.stringify(json.preview ?? json, null, 2));
-    setLabelVariant(variant);
   }
 
   if (error) {
@@ -974,37 +1010,8 @@ export function CitadelApp() {
         {tab === "labels" ? (
           <section className="panel">
             <h2 style={{ marginTop: 0 }}>DYMO LabelWriter 550 · 2″ × 1″</h2>
-            <p className="muted">Code 128 barcodes prefixed CW-, unique per variant.</p>
-            <div className="chip-row" style={{ marginBottom: 12 }}>
-              {CONDITIONS.map((c) => (
-                <button key={c} className={`chip ${labelCondition === c ? "active" : ""}`} onClick={() => setLabelCondition(c)}>
-                  {c}
-                </button>
-              ))}
-              <button className="btn secondary no-print" onClick={() => window.print()}>
-                Print labels
-              </button>
-            </div>
-            <div className="label-sheet">
-              {(labelVariant ? [labelVariant] : filtered.slice(0, 8)).map((variant) => (
-                <div key={variant.id} className="dymo-label">
-                  <div className="title">
-                    {variant.name} [{variant.setCode} #{variant.number}]
-                  </div>
-                  <div className="meta">
-                    {variant.finish} · {labelCondition} · {formatMoney(variant.market)}
-                  </div>
-                  <Barcode value={barcodeFor(variant.prefix, variant.tcgId, variant.finish)} />
-                </div>
-              ))}
-            </div>
-            <div className="no-print" style={{ marginTop: 16 }}>
-              {filtered.slice(0, 24).map((variant) => (
-                <button key={variant.id} className="chip" style={{ margin: 4 }} onClick={() => setLabelVariant(variant)}>
-                  {variant.prefix} {variant.name} {variant.finish}
-                </button>
-              ))}
-            </div>
+            <p className="muted">Print labels from Quick Buy, Inventory, or an accepted quote. Citadel opens a true-size 2″ × 1″ PDF for the LabelWriter 550.</p>
+            <button className="btn" onClick={() => { setTab("inventory"); setInventoryView("stock"); }}>Open Inventory</button>
           </section>
         ) : null}
 
@@ -1064,7 +1071,9 @@ export function CitadelApp() {
                   <button className="btn secondary" style={{ marginTop: 8 }} onClick={async () => {
                     if (!window.confirm(`Void buy ${buy.id}? This removes it from Buy History and Dashboard.`)) return;
                     const response = await fetch(`/api/ledger/${buy.id}`, { method: "DELETE" });
+                    const json = (await response.json().catch(() => null)) as { warning?: string } | null;
                     if (!response.ok) return;
+                    if (json?.warning) window.alert(json.warning);
                     setLedger((current) => current.filter((item) => item.id !== buy.id));
                   }}>Void / Delete</button>
                 </div>
@@ -1219,6 +1228,7 @@ export function CitadelApp() {
           mode="counter"
           onClose={() => setOpenPrinting(null)}
           onAdd={(variant, nextCondition, qty, hotlist, paidEach, linePayout) => addSingle(variant, nextCondition, qty, hotlist, paidEach, linePayout)}
+          busy={busy}
           onLogPurchase={(input: LogPurchaseInput) => logPurchase(input)}
           onStep={(direction) => {
             const groups = groupPrintings(filtered);
@@ -1235,7 +1245,7 @@ export function CitadelApp() {
           {toast.shopify.startsWith("Shopify sync failed") ? (
             <button className="btn secondary" onClick={() => { setTab("inventory"); setInventoryView("history"); setToast(null); }}>Retry Shopify Sync</button>
           ) : null}
-          {toast.printLabel ? <button className="btn secondary" onClick={() => { setTab("labels"); setToast(null); }}>Print DYMO Label</button> : null}
+          {toast.printLabel ? <button className="btn secondary" onClick={() => { openDymoPdf({ ids: toast.stockIds, buyId: toast.buyId }); setToast(null); }}>Print DYMO Label</button> : null}
           <button className="btn secondary" onClick={() => { setTab("inventory"); setToast(null); }}>View in Inventory</button>
           <button className="icon-btn" onClick={() => setToast(null)}>✕</button>
         </div>
@@ -1247,7 +1257,7 @@ export function CitadelApp() {
             <h2>Intake complete</h2>
             <p>{completion.id} · {formatMoney(completion.payoutTotal)}</p>
             <div className="chip-row">
-              <button className="btn" onClick={() => { setTab("labels"); setCompletion(null); }}>Print DYMO Labels</button>
+              <button className="btn" onClick={() => { openDymoPdf({ buyId: completion.id }); setCompletion(null); }}>Print DYMO Labels</button>
               <button className="btn secondary" onClick={() => { setTab("inventory"); setCompletion(null); }}>View in Inventory</button>
               {completion.agreementRequired ? <a className="btn secondary" href={`/agreement/${completion.id}`}>Open Agreement</a> : null}
               <button className="btn secondary" onClick={() => { setCompletion(null); setTab("counter"); setQuery(""); }}>Start Next Buy</button>

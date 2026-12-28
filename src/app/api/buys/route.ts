@@ -1,12 +1,15 @@
+import { after } from "next/server";
 import { getDryRun } from "@/lib/app-settings";
 import { writeAudit } from "@/lib/audit";
+import { commitBuy } from "@/lib/buy-commit";
 import { buyTotals, validateBuyLines } from "@/lib/buy-validate";
 import { budgetCheck, verifyOwnerPin } from "@/lib/owner-guard";
 import { rateLimit, requireStaff } from "@/lib/staff-auth";
 import { syncBuyToShopify } from "@/lib/shopify-sync";
-import { recordBuyIntoStock } from "@/lib/stock-store";
+import { shopifyMode } from "@/lib/shopify";
 import type { StockSourceType } from "@/lib/stock-intake";
-import { addInventory, addSealedInventory, getInventory, getSealedInventory, saveBuy } from "@/lib/store";
+import { getCopyCounts } from "@/lib/stock-store";
+import { getSealedInventory, updateBuyShopify } from "@/lib/store";
 import type { CustomerInfo, PayoutMode, QuoteLine } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -15,6 +18,21 @@ export const dynamic = "force-dynamic";
 function asLines(value: unknown): QuoteLine[] | null {
   if (!Array.isArray(value) || value.length === 0 || value.length > 80) return null;
   return value as QuoteLine[];
+}
+
+async function runShopifySync(buyId: string, email: string, sourceType: StockSourceType) {
+  try {
+    const { getBuy } = await import("@/lib/store");
+    const buy = await getBuy(buyId);
+    if (!buy) return;
+    await syncBuyToShopify(buy);
+  } catch (error) {
+    await updateBuyShopify(buyId, {
+      status: "failed",
+      error: error instanceof Error ? error.message : "Shopify sync failed",
+    }).catch(() => undefined);
+  }
+  await writeAudit(email, sourceType === "quote" ? "quote_accepted" : "quick_buy", buyId).catch(() => undefined);
 }
 
 export async function POST(request: Request) {
@@ -35,6 +53,7 @@ export async function POST(request: Request) {
     sourceType?: StockSourceType;
     sourceQuoteNumber?: string | null;
     skipShopify?: boolean;
+    idempotencyKey?: string;
   } | null;
 
   const payoutMode = body?.payoutMode;
@@ -44,7 +63,7 @@ export async function POST(request: Request) {
     return Response.json({ error: "Quote is incomplete." }, { status: 400 });
   }
 
-  const inventory = await getInventory();
+  const inventory = await getCopyCounts();
   const sealedInventory = await getSealedInventory();
   const checked = await validateBuyLines(lines, inventory, sealedInventory);
   if (!checked.ok) return Response.json({ error: checked.error }, { status: checked.status });
@@ -61,8 +80,9 @@ export async function POST(request: Request) {
   const id = `CWBUY-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
   const quoteNumber = body?.sourceQuoteNumber && /^Q-\d{4}-\d{4}$/.test(body.sourceQuoteNumber) ? body.sourceQuoteNumber : null;
   const sourceType: StockSourceType = body?.sourceType === "quote" || quoteNumber ? "quote" : "quick_buy";
+  const idempotencyKey = String(body?.idempotencyKey ?? "").trim().slice(0, 80) || null;
 
-  const saved = await saveBuy({
+  const committed = await commitBuy({
     id,
     payoutMode,
     payoutTotal: totals.payoutTotal,
@@ -77,36 +97,48 @@ export async function POST(request: Request) {
     ownerApproval: totals.ownerApproval,
     agreementRequired: totals.agreementRequired,
     lines: checked.lines,
-  });
-
-  for (const line of checked.lines) {
-    if (line.kind === "single" && line.variantId) await addInventory(line.variantId, line.qty);
-    if (line.kind === "sealed" && line.sku) await addSealedInventory(line.sku, line.qty);
-  }
-
-  const stock = await recordBuyIntoStock(saved, {
+    idempotencyKey,
     quoteNumber,
     loggedBy: identity.email,
     sourceType,
   });
 
   const dryRun = await getDryRun();
-  if (body?.skipShopify || dryRun) {
-    await writeAudit(identity.email, sourceType === "quote" ? "quote_accepted" : "quick_buy", saved.id);
+  const skipShopify = Boolean(body?.skipShopify || dryRun);
+  if (committed.replay) {
     return Response.json(
-      { buy: { ...saved, shopify: { status: "skipped", error: dryRun ? "Dry Run Mode skipped the Shopify push." : "Shopify push skipped." } }, stock, dryRun },
+      {
+        buy: committed.buy,
+        stock: committed.stock,
+        dryRun,
+        shopifyStatus: committed.buy.shopify?.status ?? "pending",
+        replay: true,
+      },
       { headers: { "cache-control": "private, no-store" } },
     );
   }
 
-  if (!rateLimit(`shopify:${identity.sub}`, 8, 60_000)) {
+  if (skipShopify) {
+    const skipped = await updateBuyShopify(committed.buy.id, {
+      status: "skipped",
+      error: dryRun ? "Dry Run Mode skipped the Shopify push." : "Shopify push skipped.",
+    });
+    await writeAudit(identity.email, sourceType === "quote" ? "quote_accepted" : "quick_buy", skipped.id);
     return Response.json(
-      { buy: saved, stock, error: "Buy saved, but Shopify sync is rate limited. Use Retry Shopify Sync." },
-      { status: 429, headers: { "cache-control": "private, no-store" } },
+      { buy: skipped, stock: committed.stock, dryRun, shopifyStatus: "dry_run" },
+      { status: 201, headers: { "cache-control": "private, no-store" } },
     );
   }
 
-  const synced = await syncBuyToShopify(saved);
-  await writeAudit(identity.email, sourceType === "quote" ? "quote_accepted" : "quick_buy", saved.id);
-  return Response.json({ buy: synced, stock }, { headers: { "cache-control": "private, no-store" } });
+  const queued = await updateBuyShopify(committed.buy.id, {
+    status: "pending",
+    error: shopifyMode() === "demo" ? "Shopify credentials are not configured on this server." : undefined,
+  });
+  after(() => {
+    void runShopifySync(queued.id, identity.email, sourceType);
+  });
+  return Response.json(
+    { buy: queued, stock: committed.stock, dryRun, shopifyStatus: "queued" },
+    { status: 201, headers: { "cache-control": "private, no-store" } },
+  );
 }

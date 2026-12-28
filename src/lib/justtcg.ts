@@ -68,7 +68,10 @@ const memory = globalThis as unknown as {
   citadelCatalog?: CacheState;
   citadelLiveVariants?: Map<string, CardVariant>;
   citadelGameIds?: Record<string, string>;
+  citadelSearchCache?: Map<string, { at: number; snapshot: SearchSnapshot }>;
 };
+
+const SEARCH_TTL_MS = 7 * 60 * 1000;
 
 const GAME_FALLBACKS: Record<GamePrefix, string[]> = {
   MTG: ["magic-the-gathering", "mtg"],
@@ -314,7 +317,7 @@ export function mapJustTcgCards(cards: JustTcgCard[], fallbackPrefix?: GamePrefi
 async function remember(variants: CardVariant[]): Promise<void> {
   const cache = liveCache();
   for (const variant of variants) cache.set(variant.id, variant);
-  await saveLiveVariants(variants);
+  void saveLiveVariants(variants).catch(() => undefined);
 }
 
 export async function resolveVariant(id: string): Promise<CardVariant | undefined> {
@@ -391,6 +394,11 @@ export async function searchCatalog(query: string, game: GamePrefix | "ALL" = "A
     };
   }
 
+  const cacheKey = `${game}::${q.toLowerCase()}`;
+  memory.citadelSearchCache ??= new Map();
+  const cached = memory.citadelSearchCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < SEARCH_TTL_MS) return cached.snapshot;
+
   try {
     const params = new URLSearchParams({
       q,
@@ -429,7 +437,7 @@ export async function searchCatalog(query: string, game: GamePrefix | "ALL" = "A
       fallback = variants.length > 0;
     }
     await remember(variants);
-    return {
+    const snapshot: SearchSnapshot = {
       mode: "justtcg",
       query: q,
       variants,
@@ -440,6 +448,8 @@ export async function searchCatalog(query: string, game: GamePrefix | "ALL" = "A
           ? `JustTCG results for “${q}”.`
           : `JustTCG returned no cards for “${q}”.`,
     };
+    memory.citadelSearchCache.set(cacheKey, { at: Date.now(), snapshot });
+    return snapshot;
   } catch {
     return {
       mode: "sample",

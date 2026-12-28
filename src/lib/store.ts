@@ -18,6 +18,7 @@ type BuyRow = {
   owner_approval: boolean;
   agreement_required: boolean;
   payload: { lines: QuoteLine[] } | string;
+  idempotency_key?: string | null;
 };
 type SettingRow = { key: string; value: unknown };
 
@@ -36,13 +37,16 @@ async function ensureSeeded(): Promise<void> {
 }
 
 export async function saveLiveVariants(variants: CardVariant[]): Promise<void> {
-  for (const variant of variants) {
-    await sql(
-      `insert into live_variants (id, payload, updated_at) values ($1, $2::jsonb, now())
-       on conflict (id) do update set payload = excluded.payload, updated_at = now()`,
-      [variant.id, JSON.stringify(variant)],
-    );
-  }
+  if (!variants.length) return;
+  const ids = variants.map((variant) => variant.id);
+  const payloads = variants.map((variant) => JSON.stringify(variant));
+  await sql(
+    `insert into live_variants (id, payload, updated_at)
+     select id, payload::jsonb, now()
+     from unnest($1::text[], $2::text[]) as rows(id, payload)
+     on conflict (id) do update set payload = excluded.payload, updated_at = now()`,
+    [ids, payloads],
+  );
 }
 
 export async function getLiveVariant(id: string): Promise<CardVariant | null> {
@@ -151,6 +155,17 @@ export async function getBuy(id: string): Promise<BuyRecord | null> {
   return rows[0] ? toBuy(rows[0]) : null;
 }
 
+export async function getBuyByIdempotencyKey(key: string): Promise<BuyRecord | null> {
+  const rows = await sql<BuyRow>(
+    `select id, created_at, payout_mode, payout_total, cash_total, credit_total,
+            customer_name, customer_phone, customer_email, under_18, owner_approval,
+            agreement_required, payload
+     from buys where idempotency_key = $1`,
+    [key],
+  );
+  return rows[0] ? toBuy(rows[0]) : null;
+}
+
 export async function saveBuy(input: {
   id: string;
   payoutMode: PayoutMode;
@@ -161,13 +176,14 @@ export async function saveBuy(input: {
   ownerApproval: boolean;
   agreementRequired: boolean;
   lines: QuoteLine[];
+  idempotencyKey?: string | null;
 }): Promise<BuyRecord> {
   await sql(
     `insert into buys (
       id, payout_mode, payout_total, cash_total, credit_total,
       customer_name, customer_phone, customer_email, under_18,
-      owner_approval, agreement_required, payload
-    ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)`,
+      owner_approval, agreement_required, payload, idempotency_key
+    ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13)`,
     [
       input.id,
       input.payoutMode,
@@ -181,11 +197,20 @@ export async function saveBuy(input: {
       input.ownerApproval,
       input.agreementRequired,
       JSON.stringify({ lines: input.lines, shopify: { status: "pending" } }),
+      input.idempotencyKey ?? null,
     ],
   );
   const saved = await getBuy(input.id);
   if (!saved) throw new Error("Buy was not saved");
   return saved;
+}
+
+export async function sumBuyPayoutsSince(startIso: string): Promise<number> {
+  const rows = await sql<{ total: string | number }>(
+    "select coalesce(sum(payout_total), 0) as total from buys where created_at >= $1",
+    [startIso],
+  );
+  return Number(rows[0]?.total ?? 0);
 }
 
 export async function deleteBuy(id: string): Promise<boolean> {

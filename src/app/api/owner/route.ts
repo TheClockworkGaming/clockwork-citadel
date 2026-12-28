@@ -1,4 +1,5 @@
 import { writeAudit, listAudit } from "@/lib/audit";
+import { redactBackupPayload, staffBudgetSecrets } from "@/lib/backup-redact";
 import { getBudgetSettings, saveBudgetSettings, setOwnerPin } from "@/lib/owner-guard";
 import { sql } from "@/lib/db";
 import { rateLimit, requireStaff } from "@/lib/staff-auth";
@@ -12,7 +13,7 @@ async function snapshot() {
   for (const table of tables) {
     payload[table] = await sql(`select * from ${table}`);
   }
-  return payload;
+  return redactBackupPayload(payload);
 }
 
 export async function GET(request: Request) {
@@ -24,7 +25,8 @@ export async function GET(request: Request) {
   }
   if (url.searchParams.get("backup")) {
     const rows = await sql<{ payload: unknown }>("select payload from backups where id = $1", [url.searchParams.get("backup")]);
-    return Response.json(rows[0]?.payload ?? {});
+    const payload = typeof rows[0]?.payload === "string" ? JSON.parse(rows[0].payload) : rows[0]?.payload;
+    return Response.json(redactBackupPayload(payload ?? {}));
   }
   const today = new Date().toISOString().slice(0, 10);
   const existingDaily = await sql<{ id: string }>("select id from backups where kind = 'daily' and created_at::date = $1::date limit 1", [today]);
@@ -84,7 +86,10 @@ export async function POST(request: Request) {
     const rows = await sql<{ payload: Record<string, Array<Record<string, unknown>>> | string }>("select payload from backups where id = $1", [body.backupId]);
     const payload = typeof rows[0]?.payload === "string" ? JSON.parse(rows[0].payload) : rows[0]?.payload;
     if (!payload) return Response.json({ error: "Backup not found" }, { status: 404 });
-    for (const [table, records] of Object.entries(payload)) {
+    const currentBudget = await sql<{ value: unknown }>("select value from settings where key = $1", ["staff_budget"]);
+    const keptSecrets = staffBudgetSecrets(currentBudget[0]?.value);
+    const safePayload = redactBackupPayload(payload) as Record<string, Array<Record<string, unknown>>>;
+    for (const [table, records] of Object.entries(safePayload)) {
       if (!/^[a-z_]+$/.test(table) || !Array.isArray(records)) continue;
       await sql(`delete from ${table}`);
       for (const record of records) {
@@ -98,6 +103,16 @@ export async function POST(request: Request) {
         });
         await sql(`insert into ${table} (${columns}) values (${placeholders})`, values);
       }
+    }
+    if (keptSecrets.pinHash || keptSecrets.ownerSub) {
+      const restored = await sql<{ value: unknown }>("select value from settings where key = $1", ["staff_budget"]);
+      const current = restored[0]?.value;
+      const parsed = typeof current === "string" ? JSON.parse(current) as Record<string, unknown> : (current && typeof current === "object" ? current as Record<string, unknown> : {});
+      await sql(
+        `insert into settings (key, value) values ($1, $2::jsonb)
+         on conflict (key) do update set value = excluded.value`,
+        ["staff_budget", JSON.stringify({ ...parsed, pinHash: keptSecrets.pinHash, ownerSub: keptSecrets.ownerSub })],
+      );
     }
     await writeAudit(identity.email, "backup_restored", body.backupId);
     return Response.json({ ok: true, restored: body.backupId });

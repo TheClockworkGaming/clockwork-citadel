@@ -5,7 +5,9 @@ import { sourceBadge, stockFromBuyLine } from "../src/lib/stock-intake";
 import { buildDashboard } from "../src/lib/dashboard";
 import { insertStock, listStock, recordBuyIntoStock, deleteStockItem, updateStockItem } from "../src/lib/stock-store";
 import { buildDashboard as buildFilteredDashboard } from "../src/lib/dashboard";
-import { saveBuy } from "../src/lib/store";
+import { deleteBuy, getBuy, listAllBuys, saveBuy } from "../src/lib/store";
+import { createPullBatch, deletePullBatch, listPullBatches } from "../src/lib/handoff-store";
+import { setDryRun } from "../src/lib/app-settings";
 import type { BuyRecord, QuoteLine } from "../src/lib/types";
 
 function line(overrides: Partial<QuoteLine> = {}): QuoteLine {
@@ -172,6 +174,52 @@ describe("buys flow into stock_items", () => {
     expect(mtg.current.combined.spent).toBeLessThan(all.current.combined.spent);
     expect(mtg.current.combined.spent).toBeGreaterThanOrEqual(10);
     expect(mtg.current.groups.singles.spent).toBe(mtg.current.combined.spent);
+  });
+
+  it("voids a buy so dashboard spend and recent activity drop after reload", async () => {
+    const id = `CWBUY-VOID-${Date.now().toString(36).toUpperCase()}`;
+    await saveBuy({
+      id,
+      payoutMode: "cash",
+      payoutTotal: 77,
+      cashTotal: 77,
+      creditTotal: 80,
+      customer: { name: "Void Test", phone: "", email: "", under18: false },
+      ownerApproval: false,
+      agreementRequired: false,
+      lines: [line({ id: "void-line", cashEach: 77, market: 100 })],
+    });
+    const before = await buildDashboard("all");
+    expect(await deleteBuy(id)).toBe(true);
+    expect(await getBuy(id)).toBeNull();
+    expect((await listAllBuys()).some((buy) => buy.id === id)).toBe(false);
+    const after = await buildDashboard("all");
+    expect(after.current.combined.spent).toBeLessThan(before.current.combined.spent);
+    expect(after.recent.some((item) => item.id === id)).toBe(false);
+  });
+
+  it("deletes a pull batch and keeps it gone after reload", async () => {
+    const item = await insertStock({
+      name: "Stale Foil",
+      prefix: "MTG",
+      category: "single",
+      qty: 1,
+      condition: "NM",
+      finish: "Foil",
+      setName: "Test",
+      number: "9",
+      barcode: "CW-STALE",
+      buyMarket: 40,
+      costPaid: 20,
+      currentMarket: 40,
+      intakeAt: "2026-11-01T00:00:00.000Z",
+      sourceType: "import",
+    });
+    await setDryRun(true);
+    const batch = await createPullBatch([item.id]);
+    expect((await listPullBatches()).some((entry) => entry.id === batch.id)).toBe(true);
+    expect(await deletePullBatch(batch.id)).toBe(true);
+    expect((await listPullBatches()).some((entry) => entry.id === batch.id)).toBe(false);
   });
 
   it("maps buy lines onto stock intake fields", () => {

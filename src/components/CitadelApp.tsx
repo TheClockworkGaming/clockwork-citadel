@@ -1059,7 +1059,15 @@ export function CitadelApp() {
                     </button>
                   ) : null}
                 </div>
-                <div className="money">{formatMoney(buy.payoutTotal)}</div>
+                <div>
+                  <div className="money">{formatMoney(buy.payoutTotal)}</div>
+                  <button className="btn secondary" style={{ marginTop: 8 }} onClick={async () => {
+                    if (!window.confirm(`Void buy ${buy.id}? This removes it from Buy History and Dashboard.`)) return;
+                    const response = await fetch(`/api/ledger/${buy.id}`, { method: "DELETE" });
+                    if (!response.ok) return;
+                    setLedger((current) => current.filter((item) => item.id !== buy.id));
+                  }}>Void / Delete</button>
+                </div>
               </div>
             ))}
           </section>

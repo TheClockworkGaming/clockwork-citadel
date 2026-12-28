@@ -97,3 +97,11 @@ export async function createPullBatch(ids: string[]): Promise<PullBatch> {
 export function batchCsv(batch: PullBatch): string {
   return handoffCsv(batch.items, batch.createdAt);
 }
+
+export async function deletePullBatch(id: string): Promise<boolean> {
+  const rows = await sql<{ id: string }>("select id from pull_batches where id = $1", [id]);
+  if (!rows[0]) return false;
+  await sql("delete from pull_batches where id = $1", [id]);
+  const gone = await sql<{ id: string }>("select id from pull_batches where id = $1", [id]);
+  return !gone[0];
+}

@@ -52,6 +52,7 @@ export function QuotesPanel({
   const [quotes, setQuotes] = useState<SavedQuote[]>([]);
   const [filter, setFilter] = useState<QuoteStatus | "All">("All");
   const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [workspace, setWorkspace] = useState<SavedQuote | null>(null);
 
@@ -63,7 +64,9 @@ export function QuotesPanel({
   }
 
   useEffect(() => {
-    load().catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not load quotes"));
+    load()
+      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not load quotes"))
+      .finally(() => setLoading(false));
   }, []);
 
   async function createQuote() {
@@ -125,7 +128,8 @@ export function QuotesPanel({
         ))}
       </div>
       {error ? <p className="bad-text">{error}</p> : null}
-      {visible.length === 0 ? <p className="muted">No quotes in this view.</p> : null}
+      {loading ? <p className="muted">Loading quotes…</p> : null}
+      {!loading && visible.length === 0 ? <p className="muted">No quotes in this view.</p> : null}
       {visible.map((quote) => (
         <div className="card-row" key={quote.id}>
           <div>
@@ -571,17 +575,17 @@ function QuoteWorkspace({
       <section className="print-only print-quote">
         <h1>Clockwork Gaming</h1>
         <p>{quote.id} · {customerName || "Walk-in"} · {new Date().toLocaleDateString()}</p>
-        <table>
-          <thead><tr><th>Card</th><th>Finish</th><th>Cond</th><th>Qty</th><th>Cash</th><th>Credit</th></tr></thead>
+        <table className="print-table">
+          <thead><tr><th>Card</th><th>Finish</th><th>Cond</th><th className="num">Qty</th><th className="num">Cash</th><th className="num">Credit</th></tr></thead>
           <tbody>
             {lines.map((line) => (
               <tr key={line.id}>
                 <td>{line.name ?? line.title} · {line.setName} #{line.number}</td>
                 <td>{line.finish}</td>
                 <td>{line.condition}</td>
-                <td>{line.qty}</td>
-                <td>{formatMoney(line.cashEach * line.qty)}</td>
-                <td>{formatMoney(line.creditEach * line.qty)}</td>
+                <td className="num">{line.qty}</td>
+                <td className="num">{formatMoney(line.cashEach * line.qty)}</td>
+                <td className="num">{formatMoney(line.creditEach * line.qty)}</td>
               </tr>
             ))}
           </tbody>

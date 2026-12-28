@@ -244,8 +244,13 @@ export function DashboardPanel() {
             <div className="card-row" key={batch.id}>
               <span>{batch.id} · {batch.itemCount} · {new Date(batch.createdAt).toLocaleString()}{batch.dryRun ? " · dry run" : ""}</span>
               <div className="chip-row">
-                <button className="btn secondary" onClick={() => { setPrintBatch(batch); window.setTimeout(() => window.print(), 50); }}>Reprint pull list</button>
+                <button className="btn secondary" onClick={() => { setPrintBatch(batch); document.body.classList.add("print-pull"); window.setTimeout(() => { window.print(); document.body.classList.remove("print-pull"); }, 50); }}>Reprint pull list</button>
                 <a className="btn secondary" href={`/api/handoff?batch=${batch.id}&format=csv`}>Download CSV</a>
+                <button className="btn secondary" onClick={async () => {
+                  if (!window.confirm(`Delete pull batch ${batch.id}?`)) return;
+                  const response = await fetch(`/api/handoff?batch=${batch.id}`, { method: "DELETE" });
+                  if (response.ok) await loadHandoff();
+                }}>Delete</button>
               </div>
             </div>
           ))}
@@ -255,12 +260,12 @@ export function DashboardPanel() {
       {printBatch ? (
         <section className="pull-sheet print-only">
           <h2>Bailey pull list · {printBatch.id}</h2>
-          <table>
-            <thead><tr><th></th><th>Card</th><th>Set & #</th><th>Finish</th><th>Cond</th><th>Qty</th><th>Barcode</th><th>Days</th><th>Price</th></tr></thead>
+          <table className="print-table">
+            <thead><tr><th></th><th>Card</th><th>Set & #</th><th>Finish</th><th>Cond</th><th className="num">Qty</th><th>Barcode</th><th className="num">Days</th><th className="num">Price</th></tr></thead>
             <tbody>
               {printBatch.items.map((item) => (
                 <tr key={item.id}>
-                  <td>☐</td><td>{item.name}</td><td>{item.setName} #{item.number}</td><td>{item.finish}</td><td>{item.condition}</td><td>{item.qty}</td><td>{item.barcode}</td><td>{item.daysListed}</td><td>{formatMoney(item.listPrice)}</td>
+                  <td>☐</td><td>{item.name}</td><td>{item.setName} #{item.number}</td><td>{item.finish}</td><td>{item.condition}</td><td className="num">{item.qty}</td><td>{item.barcode}</td><td className="num">{item.daysListed}</td><td className="num">{formatMoney(item.listPrice)}</td>
                 </tr>
               ))}
             </tbody>

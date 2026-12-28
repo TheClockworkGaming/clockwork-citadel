@@ -860,30 +860,65 @@ button { cursor: pointer; }
   .quote-pane.desktop-only { display: none; }
 }
 
+.print-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.print-table th,
+.print-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid #17242c;
+  text-align: left;
+  vertical-align: top;
+}
+.print-table .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
 @media print {
-  body { background: white !important; color: black !important; }
-  body * { visibility: hidden !important; }
-  .print-only, .print-only * { visibility: visible !important; }
-  .print-only {
+  html, body, .citadel-shell, .citadel-main {
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: white !important;
+    color: #17242c !important;
+  }
+  .citadel-top, .quote-dock, .quote-drawer, .quick-toast, .no-print { display: none !important; }
+  body.print-quote .citadel-main > :not(:has(.print-quote)),
+  body.print-pull .citadel-main > :not(:has(.pull-sheet)),
+  body.print-dymo .citadel-main > :not(:has(.dymo-print)),
+  body.print-quote .quote-workspace > :not(.print-quote),
+  body.print-dymo .modal-card > :not(.dymo-print),
+  body.print-dymo .modal-backdrop { background: white !important; }
+  body.print-dymo .citadel-main > :not(:has(.dymo-print)) { display: none !important; }
+  body.print-pull .dashboard-panel > :not(.pull-sheet) { display: none !important; }
+  body.print-dymo .inventory-panel > :not(.modal-backdrop) { display: none !important; }
+  body.print-dymo .inventory-panel .modal-backdrop { display: block !important; position: static !important; background: white !important; padding: 0 !important; }
+  .print-only, .pull-sheet, .dymo-print { display: none !important; }
+  body.print-quote .print-quote,
+  body.print-pull .pull-sheet {
     display: block !important;
-    position: absolute;
-    left: 0;
-    top: 0;
+    position: static !important;
     width: 100%;
     color: #17242c;
     background: white;
+    break-after: avoid;
+    page-break-after: avoid;
   }
-  .dymo-print, .dymo-print * { visibility: visible !important; }
-  .dymo-print {
+  body.print-dymo .dymo-print {
     display: block !important;
-    position: absolute;
-    left: 0;
-    top: 0;
+    position: static !important;
     width: 2in;
     height: 1in;
     overflow: hidden;
     color: #000;
     background: #fff;
+    break-after: avoid;
+    page-break-after: avoid;
+    page: dymo;
   }
   @page { margin: 0.25in; }
 }

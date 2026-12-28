@@ -188,6 +188,13 @@ export async function saveBuy(input: {
   return saved;
 }
 
+export async function deleteBuy(id: string): Promise<boolean> {
+  const buy = await getBuy(id);
+  if (!buy) return false;
+  await sql("delete from buys where id = $1", [id]);
+  return !(await getBuy(id));
+}
+
 export async function updateBuyShopify(id: string, shopify: NonNullable<BuyRecord["shopify"]>): Promise<BuyRecord> {
   const buy = await getBuy(id);
   if (!buy) throw new Error("Buy not found");

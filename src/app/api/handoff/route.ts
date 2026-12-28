@@ -1,4 +1,4 @@
-import { batchCsv, createPullBatch, listPullBatches, listStaleSingles } from "@/lib/handoff-store";
+import { batchCsv, createPullBatch, deletePullBatch, listPullBatches, listStaleSingles } from "@/lib/handoff-store";
 import { requireStaff } from "@/lib/staff-auth";
 
 export const runtime = "nodejs";
@@ -34,4 +34,15 @@ export async function POST(request: Request) {
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "Pull failed." }, { status: 400 });
   }
+}
+
+export async function DELETE(request: Request) {
+  const identity = await requireStaff(request);
+  if (identity instanceof Response) return identity;
+  if (identity.stage === "preview") return Response.json({ error: "Preview sessions cannot delete pull batches." }, { status: 403 });
+  const id = new URL(request.url).searchParams.get("batch") ?? "";
+  if (!/^PULL-[A-Z0-9]+$/.test(id)) return Response.json({ error: "Unknown pull batch." }, { status: 400 });
+  const removed = await deletePullBatch(id);
+  if (!removed) return Response.json({ error: "Pull batch not found." }, { status: 404 });
+  return Response.json({ ok: true, batches: await listPullBatches() }, { headers: { "cache-control": "private, no-store" } });
 }

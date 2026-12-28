@@ -28,6 +28,7 @@ export function PrintingModal({
   onClose,
   onAdd,
   onLogPurchase,
+  onStartQuote,
   onStep,
   busy = false,
 }: {
@@ -40,6 +41,7 @@ export function PrintingModal({
   onClose: () => void;
   onAdd: (variant: CardVariant, condition: Condition, qty: number, hotlist: boolean, paidEach?: number, linePayout?: PayoutMode) => void;
   onLogPurchase?: (input: LogPurchaseInput) => void;
+  onStartQuote?: (input: LogPurchaseInput) => void;
   onStep?: (direction: -1 | 1) => void;
   busy?: boolean;
 }) {
@@ -117,8 +119,8 @@ export function PrintingModal({
         </button>
         {onStep ? (
           <div className="chip-row">
-            <button className="btn secondary" type="button" onClick={() => onStep(-1)} aria-label="Previous printing">←</button>
-            <button className="btn secondary" type="button" onClick={() => onStep(1)} aria-label="Next printing">→</button>
+            <button className="btn secondary" type="button" onClick={() => onStep(-1)} aria-label="Previous printing">&lt;</button>
+            <button className="btn secondary" type="button" onClick={() => onStep(1)} aria-label="Next printing">&gt;</button>
           </div>
         ) : null}
         <div className="modal-grid">
@@ -131,12 +133,12 @@ export function PrintingModal({
             <span className="badge">{GAMES[group.prefix].name}</span>
             <p className="market-label">Market reference</p>
             <p className="money market-price">{formatMoney(variant.market)}</p>
-            <p className="muted">
-              Scale DA cash {cash.bulk ? "Bulk" : `${Math.round(cash.percent * 100)}% · ${formatMoney(cash.offer)}`}
-              {" · "}
-              credit {credit.bulk ? "Bulk" : `${Math.round(credit.percent * 100)}% · ${formatMoney(credit.offer)}`}
-            </p>
-            <p className="money">Potential margin {margin}%</p>
+            <div className="buy-offer-panel">
+              <p className="market-label">Citadel Buy Offer</p>
+              <p className="money cash-text">Cash {cash.bulk ? "Bulk" : `${formatMoney(cash.offer)} · ${Math.round(cash.percent * 100)}%`}</p>
+              <p className="money credit-text">Store Credit {credit.bulk ? "Bulk" : `${formatMoney(credit.offer)} · ${Math.round(credit.percent * 100)}%`}</p>
+              <p className="muted">Potential margin {margin}%</p>
+            </div>
 
             <p className="market-label">Finish</p>
             <div className="chip-row">
@@ -217,7 +219,8 @@ export function PrintingModal({
                     +
                   </button>
                 </div>
-                {qty >= remaining ? <p className="warn-text">Copy cap reached: max {cap}x {variant.market >= 20 ? "at $20+" : "under $20"}.</p> : null}
+                {used >= cap || remaining <= 1 ? <p className="warn-text">Copy cap {used}/{cap}: max {cap}x {variant.market >= 20 ? "at $20+" : "under $20"}.</p> : null}
+                {variant.market > 250 || currentPaid > 250 ? <p className="warn-text">Owner approval PIN is required for a card over $250.</p> : null}
                 <label className="muted" style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 10 }}>
                   <input type="checkbox" checked={printLabel} onChange={(e) => setPrintLabel(e.target.checked)} />
                   Print DYMO Label after buy
@@ -243,15 +246,28 @@ export function PrintingModal({
                     })
                   }
                 >
-                  {busy ? "Logging…" : "Log Purchase"}
+                  {busy ? "Buying…" : "Buy & Push to Shopify"}
                 </button>
                 <button
                   className="btn secondary"
                   style={{ width: "100%", marginTop: 8 }}
                   disabled={remaining < 1}
-                  onClick={() => onAdd(variant, condition, Math.min(qty, remaining), hotlist, currentPaid, linePayout)}
+                  onClick={() => {
+                    const input = {
+                      variant,
+                      condition,
+                      qty: Math.min(qty, remaining),
+                      hotlist,
+                      payout: linePayout,
+                      paidEach: currentPaid,
+                      printLabel,
+                      syncShopify,
+                    };
+                    if (onStartQuote) onStartQuote(input);
+                    else onAdd(variant, condition, Math.min(qty, remaining), hotlist, currentPaid, linePayout);
+                  }}
                 >
-                  Add to Quote
+                  Start Quote with this Card
                 </button>
               </>
             ) : (

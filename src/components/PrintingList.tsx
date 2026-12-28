@@ -2,8 +2,15 @@
 
 import { CardImage } from "@/components/CardImage";
 import { formatMoney } from "@/lib/money";
-import { cardImageSrc, defaultFinish, type PrintingGroup } from "@/lib/printings";
-import { GAMES } from "@/lib/types";
+import { cardImageSrc, type PrintingGroup } from "@/lib/printings";
+
+function marketLabel(group: PrintingGroup): string {
+  const markets = group.finishes.map((finish) => finish.market).filter((value) => Number.isFinite(value));
+  if (!markets.length) return formatMoney(0);
+  const min = Math.min(...markets);
+  const max = Math.max(...markets);
+  return min === max ? formatMoney(min) : `${formatMoney(min)}–${formatMoney(max)}`;
+}
 
 export function PrintingList({
   groups,
@@ -16,20 +23,16 @@ export function PrintingList({
 }) {
   return (
     <div className="card-gallery">
-      {groups.map((group) => {
-        const finish = defaultFinish(group);
-        return (
-          <button key={group.key} className={`gallery-card ${highlight === groups.indexOf(group) ? "active" : ""}`} onClick={() => onOpen(group)}>
-            <span className="badge">{group.prefix}</span>
-            <CardImage src={cardImageSrc(group)} alt={`${group.name} ${group.setName}`} />
-            <strong>{group.name}</strong>
-            <span className="gallery-meta">
-              {GAMES[group.prefix].name} · {group.setName || group.setCode} #{group.number || "—"}
-            </span>
-            <span className="money gallery-price">{formatMoney(finish.market)}</span>
-          </button>
-        );
-      })}
+      {groups.map((group, index) => (
+        <button key={group.key} className={`gallery-card ${highlight === index ? "active" : ""}`} onClick={() => onOpen(group)}>
+          <CardImage src={cardImageSrc(group)} alt={`${group.name} ${group.setName}`} />
+          <strong>{group.name}</strong>
+          <span className="gallery-meta">
+            {group.setName || group.setCode} #{group.number || "—"}
+          </span>
+          <span className="money gallery-price">{marketLabel(group)}</span>
+        </button>
+      ))}
     </div>
   );
 }

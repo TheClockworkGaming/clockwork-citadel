@@ -1,14 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CardImage } from "@/components/CardImage";
 import { PrintPortal } from "@/components/PrintPortal";
 import { PrintingModal } from "@/components/PrintingModal";
 import { openDymoPdf, printIsolated } from "@/lib/print";
-import { cashAgreementRequired, copyCapForMarket, priceSingle } from "@/lib/buy-scale";
+import { cashAgreementRequired, priceSingle } from "@/lib/buy-scale";
 import { formatMoney, roundMoney } from "@/lib/money";
 import { cardImageSrc, defaultFinish, finishLabel, groupPrintings, type PrintingGroup } from "@/lib/printings";
 import { remainingQuoteLines, selectedQuoteLines, quoteIsAging, QUOTE_STATUSES, type QuoteStatus } from "@/lib/quote-lifecycle";
+import { cleanQuoteField, quoteLineFromVariant, repriceQuoteLine } from "@/lib/quote-line";
 import { parseQuoteCsv } from "@/lib/quote-csv";
 import { resetLinePrice, roundLineTotal, setLineUnit } from "@/lib/quote-pricing";
 import { CONDITIONS, GAMES, type BuyRecord, type CardVariant, type Condition, type GamePrefix, type PayoutMode, type QuoteLine } from "@/lib/types";
@@ -27,17 +28,17 @@ type SavedQuote = {
 };
 
 const GAMES_FILTER: Array<[GamePrefix | "ALL", string]> = [
-  ["ALL", "All Games"],
-  ["MTG", "Magic"],
+  ["ALL", "All"],
+  ["MTG", "Magic: The Gathering"],
   ["PKMN", "Pokémon"],
   ["RB", "Riftbound"],
-  ["LOR", "Lorcana"],
+  ["LOR", "Disney Lorcana"],
   ["OP", "One Piece"],
 ];
 
 function clean(value: string | null | undefined, fallback = ""): string {
-  if (value == null || value === "null") return fallback;
-  return value;
+  const next = cleanQuoteField(value);
+  return next || fallback;
 }
 
 function lineOffer(line: QuoteLine): number {
@@ -47,9 +48,13 @@ function lineOffer(line: QuoteLine): number {
 export function QuotesPanel({
   onOpen,
   onViewInventory,
+  seedLine,
+  onSeedConsumed,
 }: {
   onOpen?: (quote: SavedQuote) => void;
   onViewInventory?: () => void;
+  seedLine?: QuoteLine | null;
+  onSeedConsumed?: () => void;
 }) {
   const [quotes, setQuotes] = useState<SavedQuote[]>([]);
   const [filter, setFilter] = useState<QuoteStatus | "All">("All");
@@ -71,17 +76,24 @@ export function QuotesPanel({
       .finally(() => setLoading(false));
   }, []);
 
-  async function createQuote() {
+  async function createQuote(lines: QuoteLine[] = []) {
     const response = await fetch("/api/quotes", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ customerName: "", customerEmail: "", customerPhone: "", staffNotes: "", payoutMode: "cash", lines: [] }),
+      body: JSON.stringify({ customerName: "", customerEmail: "", customerPhone: "", staffNotes: "", payoutMode: "cash", lines }),
     });
     const json = (await response.json()) as { quote?: SavedQuote; error?: string };
     if (!response.ok || !json.quote) throw new Error(json.error ?? "Could not create quote");
     setWorkspace(json.quote);
     await load();
   }
+
+  useEffect(() => {
+    if (!seedLine) return;
+    createQuote([seedLine])
+      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not start quote"))
+      .finally(() => onSeedConsumed?.());
+  }, [seedLine]);
 
   async function setStatus(id: string, status: QuoteStatus) {
     const response = await fetch(`/api/quotes/${id}`, {
@@ -110,7 +122,7 @@ export function QuotesPanel({
     if (filter !== "All" && quote.status !== filter) return false;
     const q = query.trim().toLowerCase();
     if (!q) return true;
-    return `${quote.id} ${quote.customerName} ${quote.customerEmail}`.toLowerCase().includes(q);
+    return `${quote.id} ${clean(quote.customerName)} ${clean(quote.customerEmail)} ${clean(quote.customerPhone)}`.toLowerCase().includes(q);
   });
 
   return (
@@ -118,10 +130,10 @@ export function QuotesPanel({
       <div className="quote-head">
         <h2>Quotes</h2>
         <button className="btn" onClick={() => createQuote().catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not create quote"))}>
-          + Quote
+          + New Quote
         </button>
       </div>
-      <input className="search-field" style={{ marginBottom: 12 }} placeholder="Search quote ID or customer" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <input className="search-field" style={{ marginBottom: 12 }} placeholder="Search customer, quote ID, email, or phone" value={query} onChange={(e) => setQuery(e.target.value)} />
       <div className="chip-row" style={{ marginBottom: 12 }}>
         {(["All", ...QUOTE_STATUSES] as Array<QuoteStatus | "All">).map((status) => (
           <button key={status} className={`chip ${filter === status ? "active" : ""}`} onClick={() => setFilter(status)}>
@@ -135,9 +147,14 @@ export function QuotesPanel({
       {visible.map((quote) => (
         <div className="card-row" key={quote.id}>
           <div>
-            <strong>{quote.id}</strong>
+            <strong>{clean(quote.customerName) || "Walk-in"}</strong>
             <div className="muted">
-              {[quote.status, clean(quote.customerName) || "Walk-in", new Date(quote.updatedAt).toLocaleDateString()].join(" · ")}
+              {[quote.id, quote.status, `${quote.lines.length} card${quote.lines.length === 1 ? "" : "s"}`, new Date(quote.updatedAt).toLocaleDateString(), clean(quote.customerEmail), clean(quote.customerPhone)].filter(Boolean).join(" · ")}
+            </div>
+            <div className="quote-thumb-row">
+              {quote.lines.slice(0, 6).map((line) => (
+                line.prefix && line.name ? <CardImage key={line.id} src={cardImageSrc({ prefix: line.prefix, name: line.name, setName: line.setName ?? "", setCode: line.setCode ?? "", number: line.number ?? "", imageUrl: line.imageUrl, imageTcgId: line.imageTcgId, scryfallId: line.scryfallId })} alt={line.name} /> : null
+              ))}
             </div>
             {quoteIsAging(quote.createdAt, quote.status) ? <span className="badge warn">Aging · older than 7 days</span> : null}
           </div>
@@ -151,7 +168,10 @@ export function QuotesPanel({
             )}
             <a className="btn secondary" href={`/quote/${quote.id}`}>Customer view</a>
           </div>
-          <div className="money">{formatMoney(quote.lines.reduce((sum, line) => sum + line.cashEach * line.qty, 0))}</div>
+          <div>
+            <div className="money cash-text">{formatMoney(quote.lines.reduce((sum, line) => sum + line.cashEach * line.qty, 0))} cash</div>
+            <div className="money credit-text">{formatMoney(quote.lines.reduce((sum, line) => sum + line.creditEach * line.qty, 0))} credit</div>
+          </div>
         </div>
       ))}
     </section>
@@ -185,6 +205,7 @@ function QuoteWorkspace({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<BuyRecord | null>(null);
+  const acceptLock = useRef(false);
 
   useEffect(() => {
     const q = query.trim();
@@ -244,45 +265,11 @@ function QuoteWorkspace({
   }
 
   function addVariant(variant: CardVariant, condition: Condition = "NM", qty = 1, hotlist = false, paidEach?: number, linePayout: PayoutMode = "cash") {
-    const cash = priceSingle({ prefix: variant.prefix, market: variant.market, condition, payout: "cash", hotlist, newSet: Boolean(variant.newSet) });
-    const credit = priceSingle({ prefix: variant.prefix, market: variant.market, condition, payout: "credit", hotlist, newSet: Boolean(variant.newSet) });
-    const cap = copyCapForMarket(variant.market);
-    setLines((current) => [
-      ...current,
-      {
-        id: `${variant.id}-${condition}-${Date.now()}`,
-        kind: "single",
-        variantId: variant.id,
-        title: `${variant.name} · ${variant.setName} #${variant.number}`,
-        prefix: variant.prefix,
-        finish: variant.finish,
-        condition,
-        qty,
-        market: variant.market,
-        hotlist,
-        newSet: Boolean(variant.newSet),
-        cashEach: linePayout === "cash" && paidEach != null ? paidEach : cash.offer,
-        creditEach: linePayout === "credit" && paidEach != null ? paidEach : credit.offer,
-        scaleCashEach: cash.offer,
-        scaleCreditEach: credit.offer,
-        priceEdited: paidEach != null && roundMoney(paidEach) !== roundMoney(linePayout === "credit" ? credit.offer : cash.offer),
-        bulk: cash.bulk,
-        paused: cash.paused,
-        ownerApproval: variant.market > 250,
-        cap,
-        capUsed: qty,
-        name: variant.name,
-        setName: variant.setName,
-        setCode: variant.setCode,
-        number: variant.number,
-        imageUrl: variant.imageUrl,
-        imageTcgId: variant.imageTcgId,
-        scryfallId: variant.scryfallId,
-        accepted: true,
-        linePayout,
-      },
-    ]);
+    const next = [...lines, quoteLineFromVariant(variant, condition, qty, hotlist, paidEach, linePayout)];
+    setLines(next);
     setOpenPrinting(null);
+    setQuery("");
+    save("Draft", next).catch((err: unknown) => setNotice(err instanceof Error ? err.message : "Could not add that card"));
   }
 
   async function refreshPrices() {
@@ -332,7 +319,8 @@ function QuoteWorkspace({
 
   async function acceptSelected() {
     const chosen = selectedQuoteLines(lines);
-    if (!chosen.length) return;
+    if (!chosen.length || acceptLock.current) return;
+    acceptLock.current = true;
     setBusy(true);
     setNotice("");
     try {
@@ -362,6 +350,7 @@ function QuoteWorkspace({
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Accept failed");
     } finally {
+      acceptLock.current = false;
       setBusy(false);
     }
   }
@@ -385,30 +374,27 @@ function QuoteWorkspace({
         <input className="field" placeholder="Internal notes about this quote..." value={staffNotes} onChange={(e) => setStaffNotes(e.target.value)} />
       </div>
 
-      <div className="chip-row" style={{ marginTop: 12 }}>
-        <select className="field" value={game} onChange={(e) => setGame(e.target.value as GamePrefix | "ALL")}>
-          {GAMES_FILTER.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-        </select>
-        <input className="search-field" placeholder="Search cards inside this quote" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <div className="quote-builder-search">
+        <div className="game-pills">
+          {GAMES_FILTER.map(([id, label]) => (
+            <button key={id} className={game === id ? "active" : ""} onClick={() => setGame(id)}>{label}</button>
+          ))}
+        </div>
+        <input className="search-field" placeholder="Search and add cards to this quote" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
       {searchNote && query.trim().length >= 2 ? <p className="muted">{searchNote}</p> : null}
-      <div className="quote-search-hits">
-        {groups.slice(0, 8).map((group) => {
+      {query.trim().length >= 2 && groups.length === 0 ? <p className="muted">No matching cards yet.</p> : null}
+      <div className="card-gallery" style={{ marginTop: 12 }}>
+        {groups.slice(0, 18).map((group) => {
           const finish = defaultFinish(group);
           return (
-            <div className="card-row" key={group.key}>
-              <div className="quote-line-main">
-                <CardImage src={cardImageSrc(group)} alt={group.name} />
-                <div>
-                  <strong>{group.name}</strong>
-                  <div className="muted">{group.setName} #{group.number || "—"} · {formatMoney(finish.market)}</div>
-                </div>
-              </div>
-              <div className="chip-row">
-                <button className="btn" onClick={() => addVariant(finish)}>+ Add</button>
-                <button className="btn secondary" onClick={() => setOpenPrinting(group)}>Finish / condition</button>
-              </div>
-            </div>
+            <button key={group.key} className="gallery-card" onClick={() => addVariant(finish)}>
+              <CardImage src={cardImageSrc(group)} alt={group.name} />
+              <strong>{group.name}</strong>
+              <span className="gallery-meta">{group.setName} #{group.number || "—"}</span>
+              <span className="money gallery-price">{formatMoney(finish.market)}</span>
+              <span className="muted">Add to quote</span>
+            </button>
           );
         })}
       </div>
@@ -454,10 +440,7 @@ function QuoteWorkspace({
                 <div className="quote-line-controls">
                   <select className="field" value={line.condition ?? "NM"} onChange={(e) => {
                     const condition = e.target.value as Condition;
-                    if (!line.prefix) return;
-                    const cash = priceSingle({ prefix: line.prefix, market: line.market, condition, payout: "cash", hotlist: line.hotlist, newSet: line.newSet });
-                    const credit = priceSingle({ prefix: line.prefix, market: line.market, condition, payout: "credit", hotlist: line.hotlist, newSet: line.newSet });
-                    setLines(lines.map((item) => item.id === line.id ? { ...item, condition, cashEach: cash.offer, creditEach: credit.offer, scaleCashEach: cash.offer, scaleCreditEach: credit.offer, priceEdited: false } : item));
+                    setLines(lines.map((item) => item.id === line.id ? repriceQuoteLine(item, condition) : item));
                   }}>
                     {CONDITIONS.map((condition) => <option key={condition} value={condition}>{condition}</option>)}
                   </select>
@@ -506,7 +489,8 @@ function QuoteWorkspace({
                   {line.priceEdited ? <span className="was-now"><s>{formatMoney(scale)}</s><strong>{formatMoney(lineOffer(line))}</strong></span> : null}
                   {line.priceEdited ? <button className="btn secondary" onClick={() => setLines(lines.map((item) => item.id === line.id ? resetLinePrice(item) : item))}>Reset</button> : null}
                   <button className="chip" onClick={() => setLines(lines.map((item) => item.id === line.id ? roundLineTotal(item, payout, "down") : item))}>Round $</button>
-                  <button className="icon-btn" aria-label={`Remove ${line.title}`} onClick={() => setLines(lines.filter((item) => item.id !== line.id))}>✕</button>
+                  <span className={`badge ${line.capUsed >= line.cap ? "bad" : ""}`}>{line.capUsed}/{line.cap} cap</span>
+                  <button className="btn secondary" aria-label={`Remove ${line.title}`} onClick={() => setLines(lines.filter((item) => item.id !== line.id))}>Remove</button>
                 </div>
               </div>
             </article>
@@ -514,20 +498,23 @@ function QuoteWorkspace({
         })}
       </div>
 
-      <div className="quote-sticky-bar">
-        <span>{selected.length} of {lines.length} cards selected</span>
-        <span>Market {formatMoney(marketTotal)}</span>
-        <span className="cash-text">Cash {formatMoney(cashTotal)} ({cashLines.length})</span>
-        <span className="credit-text">Credit {formatMoney(creditTotal)} ({creditLines.length})</span>
-        <span>Grand {formatMoney(grandTotal)}</span>
-        <button className="btn complete-btn" disabled={!selected.length || busy} onClick={() => acceptSelected()}>
-          {busy ? "Accepting…" : "Accept Selected"}
-        </button>
+      <div className="quote-summary-card">
+        <p>{selected.length} {selected.length === 1 ? "card" : "cards"} selected · Market Value: {formatMoney(marketTotal)}</p>
+        <p className="cash-text">Cash Value ({cashLines.length} {cashLines.length === 1 ? "card" : "cards"}): {formatMoney(cashTotal)}</p>
+        <p className="credit-text">Store Credit Value ({creditLines.length} {creditLines.length === 1 ? "card" : "cards"}): {formatMoney(creditTotal)}</p>
+        <p className="money">Quote Total: {formatMoney(grandTotal)}</p>
+        {agreementRequired ? <p className="warn-text">Cash total over $200: purchase agreement and under-18 parent signature if needed.</p> : null}
+        {selected.some((line) => line.ownerApproval || line.market > 250) ? <p className="warn-text">Owner approval PIN is required for a card over $250.</p> : null}
+        <div className="chip-row" style={{ marginTop: 10 }}>
+          <button className="btn secondary" onClick={() => save("Draft").catch((err: unknown) => setNotice(err instanceof Error ? err.message : "Save failed"))}>Save Draft</button>
+          <button className="btn secondary" onClick={() => save("Sent").catch((err: unknown) => setNotice(err instanceof Error ? err.message : "Could not mark sent"))}>Mark Sent</button>
+          <button className="btn complete-btn" disabled={!selected.length || busy} onClick={() => acceptSelected()}>
+            {busy ? "Accepting…" : "Accept & Push All to Shopify"}
+          </button>
+        </div>
       </div>
-      {agreementRequired ? <p className="warn-text">Cash payout over $200: a Purchase Agreement will generate after intake. Store credit is exempt.</p> : null}
 
       <div className="chip-row" style={{ marginTop: 12 }}>
-        <button className="btn" onClick={() => save().catch((err: unknown) => setNotice(err instanceof Error ? err.message : "Save failed"))}>Save Quote</button>
         <button className="btn secondary" onClick={() => printIsolated("quote")}>Print</button>
         <a className="btn secondary" href={`/quote/${quote.id}`}>Customer View</a>
         <button className="btn secondary" onClick={() => {
@@ -559,11 +546,13 @@ function QuoteWorkspace({
             <h2>Intake complete</h2>
             <p>{done.id} · {formatMoney(done.payoutTotal)}</p>
             <p className={done.shopify?.status === "synced" ? "good-text" : "warn-text"}>
-              {done.shopify?.status === "synced"
-                ? `${done.shopify.products?.filter((product) => product.productId && !product.error).length ?? 0}/${done.lines.length} synced to Shopify POS`
-                : done.shopify?.status === "skipped"
-                  ? (done.shopify?.error?.includes("Dry Run") ? "Dry Run ON — Shopify push skipped" : "Shopify push skipped")
-                  : `Shopify sync failed: ${done.shopify?.error ?? "retry from Buy History"}`}
+              {done.shopify?.progress?.total
+                ? `${done.shopify.progress.posted} of ${done.shopify.progress.total} posted to Shopify`
+                : done.shopify?.status === "synced"
+                  ? `${done.shopify.products?.filter((product) => product.productId && !product.error).length ?? 0}/${done.lines.length} synced to Shopify POS`
+                  : done.shopify?.status === "skipped"
+                    ? (done.shopify?.error?.includes("Dry Run") ? "Dry Run ON — Shopify push skipped" : "Shopify push skipped")
+                    : `Shopify sync queued: ${done.shopify?.error ?? "watch Buy History for progress"}`}
             </p>
             <div className="chip-row">
               <button className="btn" onClick={() => openDymoPdf({ buyId: done.id })}>Print DYMO Labels</button>

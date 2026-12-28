@@ -283,8 +283,63 @@ button { cursor: pointer; }
 }
 
 .gallery-meta {
-  color: var(--ivory-muted);
+  color: var(--slate-gold);
   font-size: 0.78rem;
+}
+
+.counter-lane {
+  width: min(1180px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 22px 0 40px;
+}
+
+.counter-search {
+  min-height: 56px;
+  font-size: 1.05rem;
+}
+
+.quick-buy-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.buy-offer-panel {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--brass-line);
+  border-radius: 12px;
+  background: rgba(195, 154, 80, 0.08);
+}
+
+.quote-thumb-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.quote-thumb-row img,
+.quote-thumb-row .card-art {
+  width: 36px;
+  height: 50px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.quote-builder-search {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.quote-summary-card {
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid var(--brass-line);
+  border-radius: 14px;
+  background: var(--card);
 }
 
 .gallery-price {
@@ -838,25 +893,21 @@ button { cursor: pointer; }
 }
 
 @media (min-width: 760px) {
-  .card-gallery { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .modal-grid { grid-template-columns: 240px 1fr; align-items: start; }
+  .card-gallery { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .modal-grid { grid-template-columns: 280px 1fr; align-items: start; }
 }
 
 @media (min-width: 980px) {
   .citadel-main { padding-bottom: 0; }
   .counter-workspace {
-    grid-template-columns: minmax(0, 1.7fr) minmax(320px, 1fr);
-  }
-  .gallery-pane { border-right: 1px solid rgba(195, 154, 80, 0.45); }
-  .quote-pane {
-    border-top: 0;
-    position: sticky;
-    top: 76px;
-    height: calc(100dvh - 76px);
-    overflow: auto;
+    display: block;
   }
   .quote-dock, .quote-drawer { display: none; }
-  .card-gallery { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .card-gallery { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+
+@media (min-width: 1280px) {
+  .card-gallery { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
 
 @media (max-width: 979px) {

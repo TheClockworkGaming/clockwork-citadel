@@ -29,6 +29,7 @@ import { BUILD_BADGE } from "@/lib/build";
 import { openDymoPdf } from "@/lib/print";
 import { formatSyncBadge } from "@/lib/sync-badge";
 import { remainingQuoteLines, selectedQuoteLines } from "@/lib/quote-lifecycle";
+import { quoteLineFromVariant } from "@/lib/quote-line";
 import { defaultFinish } from "@/lib/printings";
 import { formatMoney, roundMoney } from "@/lib/money";
 import {
@@ -74,10 +75,10 @@ const emptyCustomer: CustomerInfo = { name: "", phone: "", email: "", under18: f
 
 const GAME_FILTERS: Array<[GamePrefix | "ALL", string]> = [
   ["ALL", "All"],
-  ["MTG", "Magic"],
+  ["MTG", "Magic: The Gathering"],
   ["PKMN", "Pokémon"],
   ["RB", "Riftbound"],
-  ["LOR", "Lorcana"],
+  ["LOR", "Disney Lorcana"],
   ["OP", "One Piece"],
 ];
 
@@ -104,13 +105,13 @@ export function CitadelApp() {
   const [searchNote, setSearchNote] = useState("");
   const [searching, setSearching] = useState(false);
   const [openPrinting, setOpenPrinting] = useState<PrintingGroup | null>(null);
-  const [quoteOpen, setQuoteOpen] = useState(false);
   const [syncLabel, setSyncLabel] = useState("Sync: Checking");
   const [syncLive, setSyncLive] = useState(false);
   const [inventoryView, setInventoryView] = useState<InventoryView>("stock");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [dryRun, setDryRun] = useState(false);
   const [quickLog, setQuickLog] = useState(false);
+  const [quoteSeed, setQuoteSeed] = useState<QuoteLine | null>(null);
   const [quickPayout, setQuickPayout] = useState<PayoutMode>("cash");
   const [toast, setToast] = useState<{ buyId: string; printLabel: boolean; shopify: string; stockIds: string[] } | null>(null);
   const [completion, setCompletion] = useState<BuyRecord | null>(null);
@@ -827,10 +828,17 @@ export function CitadelApp() {
 
         {tab === "counter" ? (
           <div className="counter-workspace">
-            <section className="gallery-pane">
+            <section className="gallery-pane counter-lane">
+              <div className="game-pills">
+                {GAME_FILTERS.map(([id, label]) => (
+                  <button key={id} className={game === id ? "active" : ""} onClick={() => setGame(id)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
               <input
                 ref={searchRef}
-                className="search-field"
+                className="search-field counter-search"
                 placeholder="Search cards, sets, or numbers"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -853,12 +861,12 @@ export function CitadelApp() {
                   }
                 }}
               />
-              <div className="chip-row" style={{ marginTop: 10 }}>
+              <div className="quick-buy-row">
                 <button className={`chip ${quickLog ? "active" : ""}`} onClick={() => setQuickLog((value) => !value)}>
-                  Quick Log
+                  Quick Buy — one-click NM buy at Scale DA, auto-clear search
                 </button>
                 <button className={`chip ${quickPayout === "cash" ? "active" : ""}`} onClick={() => setQuickPayout("cash")}>Cash</button>
-                <button className={`chip ${quickPayout === "credit" ? "active" : ""}`} onClick={() => setQuickPayout("credit")}>Credit</button>
+                <button className={`chip ${quickPayout === "credit" ? "active" : ""}`} onClick={() => setQuickPayout("credit")}>Store Credit</button>
                 <button className="chip" onClick={() => setCustomOpen(true)}>+ Custom Card</button>
               </div>
               {query.trim().length < 2 ? (
@@ -888,13 +896,6 @@ export function CitadelApp() {
                 </div>
               ) : null}
               {searchFallback ? <p className="warn-text">Showing matches from other games. Each card keeps its game badge.</p> : null}
-              <div className="game-pills">
-                {GAME_FILTERS.map(([id, label]) => (
-                  <button key={id} className={game === id ? "active" : ""} onClick={() => setGame(id)}>
-                    {label}
-                  </button>
-                ))}
-              </div>
               {query.trim().length < 2 ? (
                 <p className="muted">Search JustTCG by card name, set, or collector number.</p>
               ) : null}
@@ -930,7 +931,6 @@ export function CitadelApp() {
                 <button type="button" onClick={() => setTab("labels")}>DYMO labels</button>
               </div>
             </section>
-            <div className="quote-pane desktop-only">{quotePanel}</div>
           </div>
         ) : null}
 
@@ -1029,14 +1029,8 @@ export function CitadelApp() {
 
         {tab === "quotes" ? (
           <QuotesPanel
-            onOpen={(quote) => {
-              setLines(quote.lines);
-              setCustomer({ name: quote.customerName === "null" ? "" : quote.customerName, email: quote.customerEmail === "null" ? "" : quote.customerEmail, phone: quote.customerPhone === "null" ? "" : quote.customerPhone, under18: false });
-              setStaffNotes(quote.staffNotes === "null" ? "" : quote.staffNotes);
-              setPayout(quote.payoutMode);
-              setSavedQuoteId(quote.id);
-              setTab("counter");
-            }}
+            seedLine={quoteSeed}
+            onSeedConsumed={() => setQuoteSeed(null)}
             onViewInventory={() => setTab("inventory")}
           />
         ) : null}
@@ -1208,31 +1202,13 @@ export function CitadelApp() {
         </p>
       </main>
 
-      {tab === "counter" && !quoteOpen ? (
-        <button className="quote-dock no-print" onClick={() => setQuoteOpen(true)}>
-          <span>
-            Live quote · {lines.reduce((sum, line) => sum + line.qty, 0)}{" "}
-            {lines.reduce((sum, line) => sum + line.qty, 0) === 1 ? "copy" : "copies"}
-          </span>
-          <span>{formatMoney(payoutTotal)}</span>
-        </button>
-      ) : null}
-
-      {tab === "counter" && quoteOpen ? (
-        <div className="quote-drawer no-print">
-          <button className="btn secondary drawer-close" onClick={() => setQuoteOpen(false)}>
-            Back to search
-          </button>
-          <div className="quote-pane">{quotePanel}</div>
-        </div>
-      ) : null}
-
       {customOpen ? (
         <CustomCardModal
           onClose={() => setCustomOpen(false)}
           onAdd={(line) => {
-            setLines((current) => [...current, line]);
+            setQuoteSeed(line);
             setCustomOpen(false);
+            setTab("quotes");
           }}
         />
       ) : null}
@@ -1249,6 +1225,11 @@ export function CitadelApp() {
           onAdd={(variant, nextCondition, qty, hotlist, paidEach, linePayout) => addSingle(variant, nextCondition, qty, hotlist, paidEach, linePayout)}
           busy={busy}
           onLogPurchase={(input: LogPurchaseInput) => logPurchase(input)}
+          onStartQuote={(input: LogPurchaseInput) => {
+            setQuoteSeed(quoteLineFromVariant(input.variant, input.condition, input.qty, input.hotlist, input.paidEach, input.payout));
+            setOpenPrinting(null);
+            setTab("quotes");
+          }}
           onStep={(direction) => {
             const groups = groupPrintings(filtered);
             const index = groups.findIndex((group) => group.key === openPrinting.key);

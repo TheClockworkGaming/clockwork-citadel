@@ -14,6 +14,17 @@ const shopify = vi.hoisted(() => ({
   draftShopifyProduct: vi.fn(async () => undefined),
   shopifyGraphql: vi.fn(async () => ({ data: { productVariants: { nodes: [] } } })),
   shopifyMode: vi.fn(() => "live" as const),
+  publishLineToShopify: vi.fn(async () => ({
+    mode: "live" as const,
+    preview: {},
+    result: {
+      productId: "gid://shopify/Product/race",
+      variantId: "gid://shopify/ProductVariant/race",
+      inventoryItemId: "gid://shopify/InventoryItem/race",
+      sku: "MTG-12345-NORMAL-NM",
+      barcode: "CW-MTG-12345-NORMAL",
+    },
+  })),
 }));
 
 vi.mock("../src/lib/shopify", async () => {
@@ -24,6 +35,7 @@ vi.mock("../src/lib/shopify", async () => {
     setShopifyAvailable: shopify.setShopifyAvailable,
     draftShopifyProduct: shopify.draftShopifyProduct,
     shopifyGraphql: shopify.shopifyGraphql,
+    publishLineToShopify: shopify.publishLineToShopify,
   };
 });
 
@@ -59,6 +71,7 @@ describe("day-1 hardening", () => {
     shopify.setShopifyAvailable.mockClear();
     shopify.draftShopifyProduct.mockClear();
     shopify.shopifyGraphql.mockClear();
+    shopify.publishLineToShopify.mockClear();
   });
 
   it("returns the same buy and stock when an idempotency key is reused", async () => {
@@ -196,6 +209,97 @@ describe("day-1 hardening", () => {
     expect((await getCopyCounts())["MTG-CAP1-NORMAL"] ?? 0).toBeLessThan((beforeVoid["MTG-CAP1-NORMAL"] ?? 0) + 1);
     expect(await getBuy(buy.id)).toBeNull();
     expect(second.id).toBeTruthy();
+  });
+
+  it("drafts Shopify when stock is deleted before or during the background push", async () => {
+    const { setDryRun } = await import("../src/lib/app-settings");
+    const { syncBuyToShopify } = await import("../src/lib/shopify-sync");
+    const { syncShopifyAfterStockChange } = await import("../src/lib/shopify-unlist");
+    await setDryRun(false);
+
+    const beforePush = await commitBuy({
+      id: `CWBUY-RACEA-${Date.now().toString(36).toUpperCase()}`,
+      payoutMode: "cash",
+      payoutTotal: 12,
+      cashTotal: 12,
+      creditTotal: 14,
+      customer: { name: "Quick Buy", phone: "", email: "", under18: false },
+      ownerApproval: false,
+      agreementRequired: false,
+      lines: [line({ id: `race-before-${Date.now()}`, variantId: "MTG-RACEA-NORMAL", name: "Race Before" })],
+      sourceType: "quick_buy",
+    });
+    expect(await deleteStockItem(beforePush.stock[0]!.id)).toBe(true);
+    await syncBuyToShopify(beforePush.buy);
+    expect(shopify.publishLineToShopify).not.toHaveBeenCalled();
+
+    const during = await commitBuy({
+      id: `CWBUY-RACEB-${Date.now().toString(36).toUpperCase()}`,
+      payoutMode: "cash",
+      payoutTotal: 12,
+      cashTotal: 12,
+      creditTotal: 14,
+      customer: { name: "Quick Buy", phone: "", email: "", under18: false },
+      ownerApproval: false,
+      agreementRequired: false,
+      lines: [line({ id: `race-during-${Date.now()}`, variantId: "MTG-RACEB-NORMAL", name: "Race During" })],
+      sourceType: "quick_buy",
+    });
+    shopify.publishLineToShopify.mockImplementationOnce(async () => {
+      const current = await listStockByBuy(during.buy.id);
+      if (current[0]) await deleteStockItem(current[0].id);
+      return {
+        mode: "live" as const,
+        preview: {},
+        result: {
+          productId: "gid://shopify/Product/race",
+          variantId: "gid://shopify/ProductVariant/race",
+          inventoryItemId: "gid://shopify/InventoryItem/race",
+          sku: "MTG-RACEB-NORMAL-NM",
+          barcode: "CW-MTG-RACEB-NORMAL",
+        },
+      };
+    });
+    await syncBuyToShopify(during.buy);
+    expect(shopify.publishLineToShopify).toHaveBeenCalled();
+    expect(shopify.draftShopifyProduct).toHaveBeenCalledWith("gid://shopify/Product/race", "gid://shopify/InventoryItem/race");
+
+    shopify.shopifyGraphql.mockImplementation(async (_query: string, variables: { query?: string }) => {
+      if (String(variables.query ?? "").includes("sku:MTG-RACEC-NORMAL-NM")) {
+        return {
+          data: {
+            productVariants: {
+              nodes: [{
+                sku: "MTG-RACEC-NORMAL-NM",
+                product: { id: "gid://shopify/Product/sku" },
+                inventoryItem: { id: "gid://shopify/InventoryItem/sku" },
+              }],
+            },
+          },
+        };
+      }
+      return { data: { productVariants: { nodes: [] } } };
+    });
+    const skuOnly = await insertStock({
+      name: "Race SKU",
+      prefix: "MTG",
+      category: "single",
+      qty: 1,
+      condition: "NM",
+      finish: "Normal",
+      setName: "Test",
+      number: "3",
+      barcode: "CW-MTG-RACEC-NORMAL",
+      buyMarket: 10,
+      costPaid: 4,
+      currentMarket: 10,
+      variantId: "MTG-RACEC-NORMAL",
+      sourceType: "quick_buy",
+    });
+    expect(await deleteStockItem(skuOnly.id)).toBe(true);
+    const synced = await syncShopifyAfterStockChange(skuOnly);
+    expect(synced.shopifySynced).toBe(true);
+    expect(shopify.draftShopifyProduct).toHaveBeenCalledWith("gid://shopify/Product/sku", "gid://shopify/InventoryItem/sku");
   });
 
   it("does not backfill stock on every listStock read", () => {

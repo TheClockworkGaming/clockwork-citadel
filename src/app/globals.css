@@ -703,7 +703,20 @@ button { cursor: pointer; }
 .modal-grid { display: grid; gap: 16px; }
 
 .modal-card .card-art.large { max-height: 220px; width: auto; }
-.inventory-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.inventory-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+.barcode-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--brass-line);
+  background: #10202a;
+  color: #f2efe9;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  letter-spacing: 0.02em;
+}
 .modal-card .stepper { border-color: var(--ivory-line); }
 .modal-card .stepper button { background: var(--card-raise); color: var(--parchment); }
 .modal-card h2 { margin: 0 28px 4px 0; }

@@ -15,6 +15,21 @@ export function skuFor(prefix: GamePrefix, tcgId: string, finish: Finish, condit
   return `${prefix}-${tcgId}-${finishCode(finish)}-${condition}`;
 }
 
+export function skuForStockItem(item: {
+  prefix?: string | null;
+  variantId?: string | null;
+  barcode?: string | null;
+  finish?: string | null;
+  condition?: string | null;
+}): string {
+  const prefix = (item.prefix || "MTG") as GamePrefix;
+  const fromVariant = tcgIdFromVariantId(item.variantId ?? "", item.prefix ?? undefined);
+  const fromBarcode = tcgIdFromVariantId(variantIdFromBarcode(item.barcode ?? ""), item.prefix ?? undefined);
+  const tcgId = fromVariant || fromBarcode;
+  if (!tcgId) return "";
+  return skuFor(prefix, tcgId, item.finish || "Normal", (item.condition || "NM") as Condition);
+}
+
 export function tcgIdFromVariantId(id: string | undefined, prefix?: string): string {
   const value = String(id ?? "").trim();
   if (!value) return "";

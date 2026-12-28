@@ -319,6 +319,7 @@ function InventoryDetail({
           <div>
             <h2>{item.name}</h2>
             <p className="muted">{item.setName} #{item.number} · {sourceBadge(item.sourceType, item.sourceQuoteNumber)}</p>
+            {item.barcode ? <p className="barcode-pill">{item.barcode}</p> : null}
             <p className="muted">Logged {new Date(item.boughtAt || item.intakeAt).toLocaleString()} {item.loggedBy ? `· ${item.loggedBy}` : ""}</p>
             <p className="money">Buy market {formatMoney(item.buyMarket)} · Current {formatMoney(item.currentMarket)} · {delta.amount >= 0 ? "+" : ""}{formatMoney(delta.amount)} ({delta.pct}%)</p>
             {cash && credit ? <p className="muted">Scale DA cash {formatMoney(cash.offer)} · credit {formatMoney(credit.offer)}</p> : null}
@@ -348,6 +349,7 @@ function InventoryDetail({
             <div className="inventory-detail-actions">
               <button className="btn" onClick={() => save()}>Save Changes</button>
               <button className="btn secondary" onClick={() => openDymoPdf({ ids: [item.id] })}>Print DYMO Label</button>
+              {item.barcode ? <span className="barcode-pill">{item.barcode}</span> : null}
               <button className="btn secondary" onClick={onRemove}>Remove from Collection</button>
             </div>
           </div>

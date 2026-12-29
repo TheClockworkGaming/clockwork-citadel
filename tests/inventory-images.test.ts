@@ -3,7 +3,7 @@ import { tcgplayerIdFromStock, tcgplayerImageUrl } from "../src/lib/catalog-ids"
 import { commitBuy } from "../src/lib/buy-commit";
 import { sql } from "../src/lib/db";
 import { cardImageSrc } from "../src/lib/printings";
-import { backfillMissingStockImages, listStock } from "../src/lib/stock-store";
+import { backfillMissingStockImages, insertStock, listStock, remainingAvailableQty } from "../src/lib/stock-store";
 import { stockFromBuyLine } from "../src/lib/stock-intake";
 import type { BuyRecord, QuoteLine } from "../src/lib/types";
 
@@ -42,9 +42,41 @@ describe("inventory images", () => {
       setName: "ME: 30th Celebration",
       setCode: "",
       number: "154/128",
+      barcode: "CW-PKMN-717610-HOLOFOIL",
       imageTcgId: "717610",
     });
     expect(src).toContain("tcgplayerId=717610");
+    expect(src).toContain("barcode=CW-PKMN-717610-HOLOFOIL");
+  });
+
+  it("does not count a different Sol Ring printing as remaining stock", async () => {
+    await insertStock({
+      name: "Sol Ring",
+      prefix: "MTG",
+      category: "single",
+      qty: 2,
+      condition: "NM",
+      finish: "Normal",
+      setName: "Commander 2017",
+      number: "223",
+      barcode: "CW-MTG-166001-NORMAL",
+      buyMarket: 2,
+      costPaid: 1,
+      currentMarket: 2,
+      variantId: "MTG-166001-NORMAL",
+      sourceType: "quote",
+    });
+    const remaining = await remainingAvailableQty({
+      barcode: "CW-MTG-171158-NORMAL",
+      name: "Sol Ring",
+      finish: "Normal",
+      condition: "NM",
+      shopifyProductId: "gid://shopify/Product/9330012389574",
+      variantId: "MTG-171158-NORMAL",
+      setName: "Commander 2018",
+      number: "222",
+    });
+    expect(remaining).toBe(0);
   });
 
   it("stores a TCGplayer image URL when the buy line has no image URL", () => {

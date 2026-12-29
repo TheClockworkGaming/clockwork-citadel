@@ -47,12 +47,16 @@ async function fetchImage(url: string): Promise<{ bytes: Buffer; type: string } 
 }
 
 async function scryfallJson(url: string): Promise<Record<string, unknown> | null> {
-  const response = await fetch(url, {
-    headers: { "user-agent": "ClockworkCitadel/1.0", accept: "application/json" },
-    cache: "no-store",
-  });
-  if (!response.ok) return null;
-  return (await response.json()) as Record<string, unknown>;
+  try {
+    const response = await fetch(url, {
+      headers: { "user-agent": "ClockworkCitadel/1.0", accept: "application/json" },
+      cache: "no-store",
+    });
+    if (!response.ok) return null;
+    return (await response.json()) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
 }
 
 function scryfallImage(card: Record<string, unknown> | null): string | null {

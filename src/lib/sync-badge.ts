@@ -36,8 +36,11 @@ export function formatSyncBadge(
       detail,
     };
   }
-  if (!latest) return { label: "Sync: Not run", live: false, detail: "" };
-  const stamp = latest.finishedAt || latest.startedAt;
+  const priceStamp = latest?.finishedAt || latest?.startedAt || "";
+  const publishStamp = publish?.updatedAt || "";
+  const stamp = [priceStamp, publishStamp].filter(Boolean).sort().at(-1) || "";
+  if (!latest && !publishStamp) return { label: "Sync: Not run", live: false, detail: "" };
+  if (!stamp) return { label: "Sync: Not run", live: false, detail: "" };
   const when = stamp
     ? new Intl.DateTimeFormat("en-US", {
         timeZone: "America/New_York",
@@ -47,11 +50,20 @@ export function formatSyncBadge(
         minute: "2-digit",
       }).format(new Date(stamp))
     : "";
-  const status = latest.status === "ok" ? "Live" : latest.status === "partial" ? "Partial" : latest.status === "failed" ? "Failed" : "Not run";
+  const publishIsNewer = Boolean(publishStamp && (!priceStamp || publishStamp > priceStamp));
+  const status = publishIsNewer
+    ? "Live"
+    : latest?.status === "ok"
+      ? "Live"
+      : latest?.status === "partial"
+        ? "Partial"
+        : latest?.status === "failed"
+          ? "Failed"
+          : "Not run";
   void now;
   return {
     label: when ? `Sync: ${status} · ${when} ET` : `Sync: ${status}`,
-    live: latest.status === "ok",
+    live: status === "Live",
     detail: "",
   };
 }

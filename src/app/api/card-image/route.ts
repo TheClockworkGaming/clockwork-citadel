@@ -1,3 +1,4 @@
+import { tcgplayerIdFromStock } from "@/lib/catalog-ids";
 import { placeholderSvg, resolveCardImage } from "@/lib/card-image";
 import { requireStaff } from "@/lib/staff-auth";
 
@@ -13,7 +14,9 @@ export async function GET(request: Request) {
   const setCode = (url.searchParams.get("setCode") ?? "").slice(0, 24);
   const number = (url.searchParams.get("number") ?? "").slice(0, 24);
   const prefix = (url.searchParams.get("prefix") ?? "").slice(0, 8);
-  const tcgplayerId = (url.searchParams.get("tcgplayerId") ?? "").slice(0, 12);
+  const variantId = (url.searchParams.get("variantId") ?? "").slice(0, 80);
+  const barcode = (url.searchParams.get("barcode") ?? "").slice(0, 80);
+  const tcgplayerId = (url.searchParams.get("tcgplayerId") ?? "").slice(0, 12) || tcgplayerIdFromStock({ prefix, variantId, barcode });
   const scryfallId = (url.searchParams.get("scryfallId") ?? "").slice(0, 40);
   const imageUrl = (url.searchParams.get("imageUrl") ?? "").slice(0, 400);
   const large = url.searchParams.get("size") === "large";

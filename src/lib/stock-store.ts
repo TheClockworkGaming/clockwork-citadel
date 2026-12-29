@@ -181,17 +181,32 @@ export async function getCopyCounts(): Promise<Record<string, number>> {
   return counts;
 }
 
-export async function remainingAvailableQty(item: Pick<StockItem, "barcode" | "name" | "finish" | "condition" | "shopifyProductId" | "variantId">): Promise<number> {
+export async function remainingAvailableQty(item: Pick<StockItem, "barcode" | "name" | "finish" | "condition" | "shopifyProductId" | "variantId" | "setName" | "number">): Promise<number> {
+  const productId = item.shopifyProductId ?? "";
+  const barcode = item.barcode ?? "";
+  const variantId = item.variantId ?? "";
+  if (productId || barcode || variantId) {
+    const rows = await sql<{ n: string }>(
+      `select coalesce(sum(qty), 0)::text as n from stock_items
+       where status = 'in_stock'
+         and (
+           ($1 <> '' and shopify_product_id = $1)
+           or ($2 <> '' and barcode = $2)
+           or ($3 <> '' and variant_id = $3 and condition = $4)
+         )`,
+      [productId, barcode, variantId, item.condition],
+    );
+    return Number(rows[0]?.n ?? 0);
+  }
   const rows = await sql<{ n: string }>(
     `select coalesce(sum(qty), 0)::text as n from stock_items
      where status = 'in_stock'
-       and (
-         ($1 <> '' and shopify_product_id = $1)
-         or ($2 <> '' and barcode = $2)
-         or ($3 <> '' and variant_id = $3 and condition = $4)
-         or (lower(name) = lower($5) and lower(finish) = lower($6) and condition = $4)
-       )`,
-    [item.shopifyProductId ?? "", item.barcode ?? "", item.variantId ?? "", item.condition, item.name, item.finish],
+       and lower(name) = lower($1)
+       and lower(set_name) = lower($2)
+       and collector_number = $3
+       and lower(finish) = lower($4)
+       and condition = $5`,
+    [item.name, item.setName ?? "", item.number ?? "", item.finish, item.condition],
   );
   return Number(rows[0]?.n ?? 0);
 }

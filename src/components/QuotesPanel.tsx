@@ -9,7 +9,7 @@ import { cashAgreementRequired, priceSingle } from "@/lib/buy-scale";
 import { formatMoney, roundMoney } from "@/lib/money";
 import { cardImageSrc, defaultFinish, finishLabel, groupPrintings, type PrintingGroup } from "@/lib/printings";
 import { remainingQuoteLines, selectedQuoteLines, quoteIsAging, QUOTE_STATUSES, type QuoteStatus } from "@/lib/quote-lifecycle";
-import { quoteCountLabel } from "@/lib/quote-counts";
+import { quoteCopyCount, quoteCountLabel } from "@/lib/quote-counts";
 import { cleanQuoteField, quoteLineFromVariant, repriceQuoteLine } from "@/lib/quote-line";
 import { parseQuoteCsv } from "@/lib/quote-csv";
 import { resetLinePrice, roundLineTotal, setLineUnit } from "@/lib/quote-pricing";
@@ -105,6 +105,7 @@ export function QuotesPanel({
       setError(json?.error ?? "Could not delete quote");
       return;
     }
+    setQuotes((current) => current.filter((quote) => quote.id !== id));
     await load();
   }
 
@@ -526,9 +527,9 @@ function QuoteWorkspace({
       </div>
 
       <div className="quote-summary-card">
-        <p>{selected.length} {selected.length === 1 ? "card" : "cards"} selected · Market Value: {formatMoney(marketTotal)}</p>
-        <p className="cash-text">Cash Value ({cashLines.length} {cashLines.length === 1 ? "card" : "cards"}): {formatMoney(cashTotal)}</p>
-        <p className="credit-text">Store Credit Value ({creditLines.length} {creditLines.length === 1 ? "card" : "cards"}): {formatMoney(creditTotal)}</p>
+        <p>{quoteCountLabel(selected)} selected · Market Value: {formatMoney(marketTotal)}</p>
+        <p className="cash-text">Cash Value ({quoteCopyCount(cashLines)} {quoteCopyCount(cashLines) === 1 ? "card" : "cards"}): {formatMoney(cashTotal)}</p>
+        <p className="credit-text">Store Credit Value ({quoteCopyCount(creditLines)} {quoteCopyCount(creditLines) === 1 ? "card" : "cards"}): {formatMoney(creditTotal)}</p>
         <p className="money">Quote Total: {formatMoney(grandTotal)}</p>
         {agreementRequired ? <p className="warn-text">Cash total over $200: purchase agreement and under-18 parent signature if needed.</p> : null}
         {selected.some((line) => line.ownerApproval || line.market > 250) ? <p className="warn-text">Owner approval PIN is required for a card over $250.</p> : null}

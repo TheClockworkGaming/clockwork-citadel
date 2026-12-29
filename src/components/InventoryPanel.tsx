@@ -46,6 +46,8 @@ function stockImageSrc(item: Pick<StockItem, "prefix" | "name" | "setName" | "nu
     number: item.number,
     imageUrl: item.imageUrl,
     imageTcgId: tcgplayerIdFromStock(item),
+    variantId: item.variantId ?? "",
+    barcode: item.barcode,
   }, large);
 }
 

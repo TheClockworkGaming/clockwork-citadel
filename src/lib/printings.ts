@@ -12,6 +12,8 @@ export type PrintingGroup = {
   imageUrl?: string;
   imageTcgId?: string;
   scryfallId?: string;
+  variantId?: string;
+  barcode?: string;
   finishes: CardVariant[];
 };
 
@@ -62,7 +64,7 @@ export function defaultFinish(group: PrintingGroup): CardVariant {
 }
 
 export function cardImageSrc(
-  group: Pick<PrintingGroup, "prefix" | "name" | "setName" | "setCode" | "number" | "imageUrl" | "imageTcgId" | "scryfallId">,
+  group: Pick<PrintingGroup, "prefix" | "name" | "setName" | "setCode" | "number" | "imageUrl" | "imageTcgId" | "scryfallId" | "variantId" | "barcode">,
   large = false,
 ): string {
   const params = new URLSearchParams({
@@ -79,6 +81,8 @@ export function cardImageSrc(
   }
   if (group.scryfallId) params.set("scryfallId", group.scryfallId);
   if (group.imageUrl) params.set("imageUrl", group.imageUrl);
+  if (group.variantId) params.set("variantId", group.variantId);
+  if (group.barcode) params.set("barcode", group.barcode);
   if (large) params.set("size", "large");
   return `/api/card-image?${params.toString()}`;
 }

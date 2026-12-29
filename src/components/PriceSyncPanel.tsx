@@ -122,7 +122,7 @@ export function PriceSyncPanel() {
       </div>
       <p className="muted">
         Today {auto?.todayEt ?? ""} · {auto?.running ? "Auto-sync running" : auto?.ranToday ? "Today's auto-sync has run" : "Today's auto-sync has not run yet"}
-        {auto?.skipReason ? ` · ${auto.skipReason}` : ""}
+        {auto?.skipReason && latest?.status !== "ok" ? ` · ${auto.skipReason}` : ""}
       </p>
       <p className="muted">
         Last sync {latest ? `${formatEt(latest.finishedAt ?? latest.startedAt)} ET` : "Never"}

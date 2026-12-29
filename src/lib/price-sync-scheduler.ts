@@ -145,7 +145,7 @@ export async function maybeRunDailyAutoSync(now = new Date()): Promise<{ ran: bo
     if (!acquired) return { ran: false, reason: "already_running" };
     try {
       const run = await runPriceSync("auto");
-      await finishLock(dateEt, run.status === "failed" ? "failed" : "completed", run.errors[0]?.message);
+      await finishLock(dateEt, run.status === "failed" ? "failed" : "completed", run.status === "ok" ? undefined : run.errors[0]?.message);
       return { ran: true, reason: "due", run };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Daily auto-sync failed";
@@ -180,12 +180,19 @@ export async function dailyAutoSyncStatus(now = new Date()): Promise<{
 }> {
   const todayEt = etDateKey(now);
   const lock = await readLock(todayEt).catch(() => null);
+  const latest = (await listPriceSyncRuns(1).catch(() => []))[0];
+  const laterSuccess = Boolean(
+    latest?.status === "ok" &&
+      latest.finishedAt &&
+      lock?.finished_at &&
+      new Date(latest.finishedAt).getTime() >= new Date(lock.finished_at).getTime(),
+  );
   return {
     label: AUTO_SYNC_LABEL,
     todayEt,
-    ranToday: lock?.status === "completed" || lock?.status === "skipped",
+    ranToday: lock?.status === "completed" || lock?.status === "skipped" || laterSuccess,
     running: lock?.status === "running",
-    skipReason: lock?.reason ?? null,
+    skipReason: laterSuccess || latest?.status === "ok" ? null : lock?.reason ?? null,
   };
 }
 

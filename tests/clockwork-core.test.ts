@@ -89,5 +89,11 @@ describe("clockwork core", () => {
     expect(badge.live).toBe(true);
     expect(badge.label).toMatch(/^Sync: Live · /);
     expect(badge.label).toContain("ET");
+    const published = formatSyncBadge(
+      { status: "ok", finishedAt: "2026-12-29T14:37:00.000Z" },
+      new Date(),
+      { pending: 0, failed: 0, posted: 2, updatedAt: "2026-12-29T15:25:00.000Z" },
+    );
+    expect(published.label).toContain("10:25");
   });
 });

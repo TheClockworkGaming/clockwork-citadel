@@ -10,7 +10,13 @@ export function agingLabel(days: number): string {
   if (days >= 60) return "60–90 days";
   if (days >= 30) return "30–60 days";
   if (days >= 7) return "7–30 days";
+  if (days < 1) return "<1 day";
   return "0–7 days";
+}
+
+export function formatAgeDays(days: number): string {
+  if (days < 1) return "<1 day";
+  return `${days} day${days === 1 ? "" : "s"}`;
 }
 
 export function matchesAging(intakeAt: string, filter: AgingFilter, now = new Date()): boolean {

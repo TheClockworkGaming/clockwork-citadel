@@ -28,7 +28,14 @@ export async function GET(request: Request) {
     if (denied) return denied;
     const rows = await sql<{ payload: unknown }>("select payload from backups where id = $1", [url.searchParams.get("backup")]);
     const payload = typeof rows[0]?.payload === "string" ? JSON.parse(rows[0].payload) : rows[0]?.payload;
-    return Response.json(redactBackupPayload(payload ?? {}));
+    const stamp = new Date().toISOString().slice(0, 10);
+    return new Response(JSON.stringify(redactBackupPayload(payload ?? {})), {
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "content-disposition": `attachment; filename="citadel-backup-${stamp}.json"`,
+        "cache-control": "private, no-store",
+      },
+    });
   }
   const today = new Date().toISOString().slice(0, 10);
   const existingDaily = await sql<{ id: string }>("select id from backups where kind = 'daily' and created_at::date = $1::date limit 1", [today]);

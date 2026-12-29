@@ -1,6 +1,6 @@
 import { skuForStockItem } from "./catalog-ids";
 import { getDryRun } from "./app-settings";
-import { draftShopifyProduct, FIND_VARIANT_QUERY, setShopifyAvailable, shopifyGraphql, shopifyMode } from "./shopify";
+import { deleteShopifyProduct, draftShopifyProduct, FIND_VARIANT_QUERY, setShopifyAvailable, shopifyGraphql, shopifyMode } from "./shopify";
 import {
   enqueuePendingUnlist,
   findMatchingUnlists,
@@ -58,10 +58,13 @@ async function lookupWithRetry(item: StockItem, remaining: number): Promise<{ pr
   return ids;
 }
 
+export type EmptyShopifyAction = "draft" | "delete";
+
 export async function reconcileShopifyQuantity(input: {
   productId?: string;
   inventoryItemId?: string;
   remainingQty: number;
+  whenEmpty?: EmptyShopifyAction;
 }): Promise<void> {
   if (input.remainingQty > 0) {
     if (!input.inventoryItemId) throw new Error("Shopify inventory item is missing.");
@@ -69,18 +72,27 @@ export async function reconcileShopifyQuantity(input: {
     return;
   }
   if (!input.productId) throw new Error("Shopify product is missing.");
+  if (input.whenEmpty === "delete") {
+    await deleteShopifyProduct(input.productId);
+    return;
+  }
   await draftShopifyProduct(input.productId, input.inventoryItemId);
 }
 
-async function enqueueFromStock(item: StockItem, error: string): Promise<void> {
+async function enqueueFromStock(item: StockItem, error: string, whenEmpty: EmptyShopifyAction = "draft"): Promise<void> {
   const keys = keysForStockItem(item);
   await enqueuePendingUnlist({
     ...keys,
     lastError: error,
+    emptyAction: whenEmpty,
   });
 }
 
-export async function syncShopifyAfterStockChange(item: StockItem): Promise<ShopifySyncResult> {
+export async function syncShopifyAfterStockChange(
+  item: StockItem,
+  options: { whenEmpty?: EmptyShopifyAction } = {},
+): Promise<ShopifySyncResult> {
+  const whenEmpty = options.whenEmpty ?? "draft";
   if (await getDryRun()) return { shopifySynced: false, warning: "Dry Run Mode skipped the Shopify stock update." };
   if (shopifyMode() === "demo") return { shopifySynced: false, warning: "Shopify credentials are not configured on this server." };
 
@@ -88,21 +100,24 @@ export async function syncShopifyAfterStockChange(item: StockItem): Promise<Shop
     const remaining = await remainingAvailableQty(item);
     const ids = await lookupWithRetry(item, remaining);
     if (!ids.productId && !ids.inventoryItemId) {
-      await enqueueFromStock(item, `${item.name}: no Shopify product is linked yet.`);
+      await enqueueFromStock(item, `${item.name}: no Shopify product is linked yet.`, whenEmpty);
       return { shopifySynced: false, warning: `${item.name}: no Shopify product is linked yet.` };
     }
-    await reconcileShopifyQuantity({ ...ids, remainingQty: remaining });
+    await reconcileShopifyQuantity({ ...ids, remainingQty: remaining, whenEmpty });
     const matches = await findMatchingUnlists(keysForStockItem(item));
     for (const row of matches) await resolvePendingUnlist(row.id);
     return { shopifySynced: true };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Shopify stock update failed.";
-    await enqueueFromStock(item, message);
+    await enqueueFromStock(item, message, whenEmpty);
     return { shopifySynced: false, warning: message };
   }
 }
 
-export async function syncShopifyAfterStockChanges(items: StockItem[]): Promise<ShopifySyncResult> {
+export async function syncShopifyAfterStockChanges(
+  items: StockItem[],
+  options: { whenEmpty?: EmptyShopifyAction } = {},
+): Promise<ShopifySyncResult> {
   const warnings: string[] = [];
   let synced = true;
   const seen = new Set<string>();
@@ -110,7 +125,7 @@ export async function syncShopifyAfterStockChanges(items: StockItem[]): Promise<
     const key = item.shopifyProductId || item.barcode || skuForStockItem(item) || item.id;
     if (seen.has(key)) continue;
     seen.add(key);
-    const result = await syncShopifyAfterStockChange(item);
+    const result = await syncShopifyAfterStockChange(item, options);
     if (!result.shopifySynced) synced = false;
     if (result.warning) warnings.push(result.warning);
   }
@@ -170,7 +185,7 @@ export async function reconcilePendingUnlist(row: PendingUnlist): Promise<"resol
     const ids = await lookupPendingIds(row);
     if (ids.productId || ids.inventoryItemId) {
       await recordUnlistShopifyIds(row.id, ids);
-      await reconcileShopifyQuantity({ ...ids, remainingQty: remaining });
+      await reconcileShopifyQuantity({ ...ids, remainingQty: remaining, whenEmpty: row.emptyAction });
       await resolvePendingUnlist(row.id);
       return "resolved";
     }

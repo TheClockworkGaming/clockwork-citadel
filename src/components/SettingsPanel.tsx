@@ -120,7 +120,11 @@ export function SettingsPanel({
           ) : (
             <p className="muted">Only the owner can set the owner PIN.</p>
           )}
-          <p className="muted">{budget.pinSet ? "An owner PIN is set." : "No owner PIN is set yet."}</p>
+          {budget.pinSet ? (
+            <p className="muted">An owner PIN is set. Buys of $250 or more ask for it.</p>
+          ) : (
+            <p className="warn-text">No owner PIN is set. Buys of $250 or more are not PIN-gated until the owner saves a 4-digit PIN here.</p>
+          )}
         </div>
       ) : null}
       {section === "team" ? (

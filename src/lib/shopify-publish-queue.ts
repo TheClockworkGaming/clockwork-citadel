@@ -116,22 +116,104 @@ export async function publishProgressForBuy(buyId: string): Promise<{ posted: nu
   };
 }
 
-export async function latestPublishSummary(): Promise<{ pending: number; failed: number; posted: number; updatedAt: string | null }> {
-  const rows = await sql<{ pending: string; failed: string; posted: string; updated_at: string | Date | null }>(
-    `select
-       count(*) filter (where status in ('queued', 'processing'))::text as pending,
-       count(*) filter (where status = 'failed')::text as failed,
-       count(*) filter (where status = 'done')::text as posted,
-       max(updated_at) as updated_at
-     from shopify_publish_jobs
-     where status <> 'canceled'`,
+export type PublishFailure = {
+  buyId: string;
+  sku: string;
+  title: string;
+  error: string;
+};
+
+export type PublishSummary = {
+  pending: number;
+  failed: number;
+  posted: number;
+  updatedAt: string | null;
+  failures: PublishFailure[];
+};
+
+const VOID_PUBLISH_ERRORS = [
+  "Buy was voided before Shopify publish finished.",
+  "Buy or stock was removed while Shopify publish was in flight.",
+  "Skipped Shopify push because this card is no longer in stock.",
+];
+
+/** Drop failed jobs that belong to voided or missing buys so the header is not stuck on Publish failed. */
+export async function settleStalePublishJobs(): Promise<void> {
+  await sql(
+    `update shopify_publish_jobs as jobs
+     set status = 'canceled', stage = 'canceled', lease_expires_at = null, updated_at = now()
+     where jobs.status in ('queued', 'processing', 'failed')
+       and (
+         not exists (select 1 from buys where buys.id = jobs.buy_id)
+         or exists (select 1 from buys where buys.id = jobs.buy_id and buys.voided_at is not null)
+         or jobs.last_error in ($1, $2, $3)
+       )`,
+    VOID_PUBLISH_ERRORS,
   );
-  return {
-    pending: Number(rows[0]?.pending ?? 0),
-    failed: Number(rows[0]?.failed ?? 0),
-    posted: Number(rows[0]?.posted ?? 0),
-    updatedAt: rows[0]?.updated_at ? new Date(rows[0].updated_at).toISOString() : null,
-  };
+  await sql(
+    `update shopify_publish_jobs as jobs
+     set status = 'done', stage = 'done', last_error = null, lease_expires_at = null, next_retry_at = null, updated_at = now()
+     from buys
+     where jobs.buy_id = buys.id
+       and buys.voided_at is null
+       and jobs.status = 'failed'
+       and jobs.shopify_product_id is not null
+       and coalesce(buys.payload->'shopify'->>'status', '') = 'synced'`,
+  );
+}
+
+export async function latestPublishSummary(): Promise<PublishSummary> {
+  await settleStalePublishJobs().catch(() => undefined);
+  const rows = await sql<{
+    buy_id: string;
+    sku: string | null;
+    line_id: string;
+    status: string;
+    last_error: string | null;
+    next_retry_at: string | Date | null;
+    attempts: number | string;
+    updated_at: string | Date | null;
+    payload: { lines?: Array<{ id?: string; title?: string; name?: string }> } | string | null;
+  }>(
+    `select jobs.buy_id, jobs.sku, jobs.line_id, jobs.status, jobs.last_error, jobs.next_retry_at, jobs.attempts, jobs.updated_at, buys.payload
+     from shopify_publish_jobs jobs
+     join buys on buys.id = jobs.buy_id
+     where jobs.status <> 'canceled'
+       and buys.voided_at is null`,
+  );
+  let pending = 0;
+  let failed = 0;
+  let posted = 0;
+  let updatedAt: string | null = null;
+  const failures: PublishFailure[] = [];
+  for (const row of rows) {
+    const stamp = row.updated_at ? new Date(row.updated_at).toISOString() : null;
+    if (stamp && (!updatedAt || stamp > updatedAt)) updatedAt = stamp;
+    const retrying = row.status === "failed" && Boolean(row.next_retry_at) && Number(row.attempts) < MAX_ATTEMPTS;
+    if (row.status === "queued" || row.status === "processing" || retrying) {
+      pending += 1;
+      continue;
+    }
+    if (row.status === "done") {
+      posted += 1;
+      continue;
+    }
+    if (row.status === "failed") {
+      failed += 1;
+      const payload = typeof row.payload === "string" ? (JSON.parse(row.payload) as { lines?: Array<{ id?: string; title?: string; name?: string }> }) : row.payload;
+      const line = payload?.lines?.find((entry) => entry.id === row.line_id);
+      const failure = {
+        buyId: row.buy_id,
+        sku: row.sku ?? "",
+        title: line?.name || line?.title || row.sku || row.line_id,
+        error: row.last_error || "Shopify publish failed",
+      };
+      if (!failures.some((entry) => entry.buyId === failure.buyId && entry.title === failure.title && entry.error === failure.error)) {
+        failures.push(failure);
+      }
+    }
+  }
+  return { pending, failed, posted, updatedAt, failures };
 }
 
 export async function hasQueuedPublishWork(): Promise<boolean> {

@@ -26,7 +26,7 @@ export async function reconcileAfterShopifyPush(input: {
   inventoryItemId?: string;
 }): Promise<{ aborted: boolean; remainingQty: number }> {
   const active = await buyStillActive(input.buyId);
-  const remainingQty = active ? await remainingQtyForLine(input.line, input.variant) : 0;
+  const remainingQty = await remainingQtyForLine(input.line, input.variant);
   if (active && remainingQty > 0) {
     if (remainingQty !== input.line.qty) {
       await reconcileShopifyQuantity({
@@ -36,6 +36,14 @@ export async function reconcileAfterShopifyPush(input: {
       });
     }
     return { aborted: false, remainingQty };
+  }
+  if (!active && remainingQty > 0) {
+    await reconcileShopifyQuantity({
+      productId: input.productId,
+      inventoryItemId: input.inventoryItemId,
+      remainingQty,
+    });
+    return { aborted: true, remainingQty };
   }
 
   const ids = input.productId
@@ -76,7 +84,7 @@ export async function reconcileAfterShopifyPush(input: {
         variantId: input.variant.id,
       });
   if (ids.productId || ids.inventoryItemId) {
-    await reconcileShopifyQuantity({ ...ids, remainingQty: 0 });
+    await reconcileShopifyQuantity({ ...ids, remainingQty: 0, whenEmpty: active ? "draft" : "delete" });
   }
   return { aborted: true, remainingQty: 0 };
 }

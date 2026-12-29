@@ -106,6 +106,7 @@ export function CitadelApp() {
   const [searching, setSearching] = useState(false);
   const [openPrinting, setOpenPrinting] = useState<PrintingGroup | null>(null);
   const [syncLabel, setSyncLabel] = useState("Sync: Checking");
+  const [syncDetail, setSyncDetail] = useState("");
   const [syncLive, setSyncLive] = useState(false);
   const [inventoryView, setInventoryView] = useState<InventoryView>("stock");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -117,7 +118,6 @@ export function CitadelApp() {
   const [completion, setCompletion] = useState<BuyRecord | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
   const [news, setNews] = useState<Array<{ title: string; url: string }>>([]);
-  const [newsNote, setNewsNote] = useState("");
   const [searchFallback, setSearchFallback] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const [customOpen, setCustomOpen] = useState(false);
@@ -141,21 +141,27 @@ export function CitadelApp() {
     if (stored) setRecent(JSON.parse(stored) as string[]);
     fetch("/api/market-news")
       .then((response) => response.json())
-      .then((json: { items?: Array<{ title: string; url: string }>; note?: string }) => {
+      .then((json: { items?: Array<{ title: string; url: string }>; available?: boolean }) => {
         setNews(json.items ?? []);
-        setNewsNote(json.note ?? "");
       })
-      .catch(() => setNewsNote("Market news is unavailable right now."));
+      .catch(() => setNews([]));
     const refreshSync = () => {
       fetch("/api/shopify/reprice")
         .then(async (response) => {
           const json = (await response.json()) as {
             latest?: { status?: string; finishedAt?: string | null; startedAt?: string | null } | null;
-            publish?: { pending?: number; failed?: number; posted?: number; updatedAt?: string | null } | null;
+            publish?: {
+              pending?: number;
+              failed?: number;
+              posted?: number;
+              updatedAt?: string | null;
+              failures?: Array<{ title?: string; error?: string; buyId?: string }>;
+            } | null;
           };
           if (!response.ok) throw new Error("sync");
           const badge = formatSyncBadge(json.latest ?? null, new Date(), json.publish ?? null);
           setSyncLabel(badge.label);
+          setSyncDetail(badge.detail);
           setSyncLive(badge.live);
         })
         .catch(() => setSyncLabel("Sync: Unavailable"));
@@ -813,7 +819,7 @@ export function CitadelApp() {
           ))}
         </nav>
         <div className="top-status">
-          <span>
+          <span title={syncDetail || syncLabel}>
             <i className={`status-dot ${syncLive ? "" : "off"}`} />
             {syncLabel}
           </span>
@@ -887,15 +893,16 @@ export function CitadelApp() {
                       <button key={item} className="chip" onClick={() => setQuery(item)}>{item}</button>
                     ))}
                   </div>
-                  <div style={{ marginTop: 12 }}>
-                    <strong>TCG Market News</strong>
-                    {newsNote ? <p className="muted">{newsNote}</p> : null}
-                    {news.map((item) => (
-                      <p key={item.url} style={{ margin: "6px 0" }}>
-                        <a href={item.url} target="_blank" rel="noreferrer">{item.title}</a>
-                      </p>
-                    ))}
-                  </div>
+                  {news.length ? (
+                    <div style={{ marginTop: 12 }}>
+                      <strong>TCG Market News</strong>
+                      {news.map((item) => (
+                        <p key={item.url} style={{ margin: "6px 0" }}>
+                          <a href={item.url} target="_blank" rel="noreferrer">{item.title}</a>
+                        </p>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
               {searchFallback ? <p className="warn-text">Showing matches from other games. Each card keeps its game badge.</p> : null}
@@ -1034,7 +1041,7 @@ export function CitadelApp() {
           <QuotesPanel
             seedLine={quoteSeed}
             onSeedConsumed={() => setQuoteSeed(null)}
-            onViewInventory={() => setTab("inventory")}
+            onViewInventory={() => { setTab("inventory"); setInventoryView("stock"); }}
           />
         ) : null}
 
@@ -1223,7 +1230,8 @@ export function CitadelApp() {
       {openPrinting ? (
         <PrintingModal
           group={openPrinting}
-          payout={payout}
+          payout={quickPayout}
+          hotlistDefault={hotlistDefault}
           inventory={data.inventory}
           quoteQty={quoteQty}
           newSetPause={newSetPause}

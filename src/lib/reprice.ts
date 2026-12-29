@@ -1,7 +1,7 @@
 import { roundMoney } from "./money";
 import { sql } from "./db";
 import { fetchFreshMarketPrices, type FreshPriceRequest } from "./justtcg";
-import { shopifyGraphql, shopifyMode, SHOPIFY_API_VERSION } from "./shopify";
+import { isShopifyTimeout, shopifyGraphql, shopifyMode, SHOPIFY_API_VERSION } from "./shopify";
 import { listStock, refreshStockMarket } from "./stock-store";
 import { listAllBuys } from "./store";
 import type { BuyRecord, Condition, GamePrefix } from "./types";
@@ -314,11 +314,27 @@ async function readLiveVariants(tracked: TrackedSingle[]): Promise<Map<string, L
   return found;
 }
 
+export async function withTimeoutRetry<T>(work: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      return await work();
+    } catch (error) {
+      lastError = error;
+      if (!isShopifyTimeout(error) || attempt === attempts - 1) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 400 * 2 ** attempt));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("Shopify price update failed");
+}
+
 async function updateShopifyPrice(productId: string, variantId: string, price: number): Promise<void> {
-  const json = (await shopifyGraphql(PRICE_UPDATE_MUTATION, {
-    productId,
-    variants: [{ id: variantId, price: price.toFixed(2) }],
-  })) as {
+  const json = (await withTimeoutRetry(() =>
+    shopifyGraphql(PRICE_UPDATE_MUTATION, {
+      productId,
+      variants: [{ id: variantId, price: price.toFixed(2) }],
+    }),
+  )) as {
     data?: { productVariantsBulkUpdate?: { userErrors?: Array<{ message?: string }> } };
   };
   const errors = json.data?.productVariantsBulkUpdate?.userErrors ?? [];
@@ -331,10 +347,10 @@ export function liveRepriceDeps(): RepriceDeps {
   return {
     listTracked: async () => trackedSinglesFromBuys(await listAllBuys()),
     readVariants: async (tracked) => {
-      const found = await readLiveVariants(tracked);
+      const found = await withTimeoutRetry(() => readLiveVariants(tracked));
       return tracked.map((item) => found.get(item.variantId || item.productId) ?? null);
     },
-    fetchPrices: fetchFreshMarketPrices,
+    fetchPrices: (requests) => withTimeoutRetry(() => fetchFreshMarketPrices(requests)),
     updatePrice: updateShopifyPrice,
     saveRun: savePriceSyncRun,
     refreshStock: refreshStockMarket,
@@ -521,7 +537,7 @@ export async function priceSyncStatus(): Promise<{
     })),
   ]);
   const { latestPublishSummary } = await import("./shopify-publish-queue");
-  const publish = await latestPublishSummary().catch(() => ({ pending: 0, failed: 0, posted: 0, updatedAt: null }));
+  const publish = await latestPublishSummary().catch(() => ({ pending: 0, failed: 0, posted: 0, updatedAt: null, failures: [] }));
   return {
     latest: history[0] ?? null,
     publish,

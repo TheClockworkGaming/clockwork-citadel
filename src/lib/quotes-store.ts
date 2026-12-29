@@ -5,6 +5,7 @@ import {
   QUOTE_STATUSES,
   type QuoteStatus,
 } from "./quote-lifecycle";
+import { getBuy } from "./store";
 import type { PayoutMode, QuoteLine } from "./types";
 
 export type SavedQuote = {
@@ -65,14 +66,60 @@ async function expireOldQuotes(): Promise<void> {
   }
 }
 
+const GERY_QUOTE_ID = "Q-2026-0003";
+const GERY_BUY_ID = "CWBUY-MY7UT0IB-PHVQ";
+const quoteBackfillState = globalThis as unknown as { citadelQuoteBackfill?: Promise<number> };
+
+async function buyLinesForQuote(quoteId: string): Promise<QuoteLine[]> {
+  const preferredBuyId = quoteId === GERY_QUOTE_ID ? GERY_BUY_ID : "";
+  const stock = await sql<{ source_buy_id: string | null }>(
+    `select source_buy_id from stock_items
+     where source_quote_number = $1 and source_buy_id is not null
+     order by intake_at desc
+     limit 1`,
+    [quoteId],
+  );
+  const buyId = preferredBuyId || stock[0]?.source_buy_id || "";
+  if (!buyId) return [];
+  const buy = await getBuy(buyId);
+  if (!buy?.lines.length) return [];
+  return buy.lines.map((line) => ({ ...line, accepted: true }));
+}
+
+/** Restore accepted/declined quotes whose lines were wiped, without touching the buy or stock. */
+export async function backfillEmptyTerminalQuotes(): Promise<number> {
+  quoteBackfillState.citadelQuoteBackfill ??= runQuoteBackfill().finally(() => {
+    quoteBackfillState.citadelQuoteBackfill = undefined;
+  });
+  return quoteBackfillState.citadelQuoteBackfill;
+}
+
+async function runQuoteBackfill(): Promise<number> {
+  const rows = await sql<QuoteRow>("select * from quotes where status in ('Accepted', 'Declined')");
+  let restored = 0;
+  for (const row of rows) {
+    if (parseLines(row.payload).length > 0) continue;
+    const lines = await buyLinesForQuote(row.id);
+    if (!lines.length) continue;
+    await sql("update quotes set payload = $2::jsonb, updated_at = updated_at where id = $1", [
+      row.id,
+      JSON.stringify({ lines }),
+    ]);
+    restored += 1;
+  }
+  return restored;
+}
+
 export async function listQuotes(): Promise<SavedQuote[]> {
   await expireOldQuotes();
+  await backfillEmptyTerminalQuotes();
   const rows = await sql<QuoteRow>("select * from quotes order by updated_at desc limit 200");
   return rows.map(toQuote);
 }
 
 export async function getQuote(id: string): Promise<SavedQuote | null> {
   await expireOldQuotes();
+  await backfillEmptyTerminalQuotes();
   const rows = await sql<QuoteRow>("select * from quotes where id = $1", [id]);
   return rows[0] ? toQuote(rows[0]) : null;
 }
@@ -91,6 +138,10 @@ export async function saveQuote(input: {
     const existing = await getQuote(input.id);
     if (!existing) throw new Error("Quote not found");
     const status = input.status && QUOTE_STATUSES.includes(input.status) ? input.status : existing.status;
+    const lines =
+      input.lines.length === 0 && existing.lines.length > 0 && (status === "Accepted" || status === "Declined")
+        ? existing.lines
+        : input.lines;
     await sql(
       `update quotes set status = $2, updated_at = now(), customer_name = $3, customer_email = $4,
         customer_phone = $5, staff_notes = $6, payout_mode = $7, payload = $8::jsonb where id = $1`,
@@ -102,7 +153,7 @@ export async function saveQuote(input: {
         input.customerPhone.slice(0, 40),
         input.staffNotes.slice(0, 500),
         input.payoutMode,
-        JSON.stringify({ lines: input.lines }),
+        JSON.stringify({ lines }),
       ],
     );
     const saved = await getQuote(input.id);
@@ -141,7 +192,9 @@ export async function saveQuote(input: {
 export async function deleteQuote(id: string): Promise<boolean> {
   const quote = await getQuote(id);
   if (!quote) return false;
-  if (quote.status !== "Draft") throw new Error("Only draft quotes can be deleted.");
+  if (quote.status !== "Draft" && quote.status !== "Declined") {
+    throw new Error("Only draft or declined quotes can be deleted.");
+  }
   await sql("delete from quotes where id = $1", [id]);
   return true;
 }

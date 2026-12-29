@@ -21,6 +21,7 @@ export type LogPurchaseInput = {
 export function PrintingModal({
   group,
   payout,
+  hotlistDefault = false,
   inventory,
   quoteQty,
   newSetPause,
@@ -34,6 +35,7 @@ export function PrintingModal({
 }: {
   group: PrintingGroup;
   payout: PayoutMode;
+  hotlistDefault?: boolean;
   inventory: Record<string, number>;
   quoteQty: (variantId: string) => number;
   newSetPause: boolean;
@@ -49,7 +51,7 @@ export function PrintingModal({
   const [finishId, setFinishId] = useState(initialFinish.id);
   const [condition, setCondition] = useState<Condition>("NM");
   const [qty, setQty] = useState(1);
-  const [hotlist, setHotlist] = useState(Boolean(initialFinish.hotlist));
+  const [hotlist, setHotlist] = useState(Boolean(initialFinish.hotlist) || hotlistDefault);
   const [linePayout, setLinePayout] = useState<PayoutMode>(payout);
   const [paidEach, setPaidEach] = useState<number | null>(null);
   const [printLabel, setPrintLabel] = useState(true);

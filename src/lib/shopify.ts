@@ -451,6 +451,24 @@ export async function readShopifyAvailable(inventoryItemId: string, locationId =
   return qty == null ? null : Number(qty);
 }
 
+const PRODUCT_DELETE_MUTATION = `mutation productDelete($input: ProductDeleteInput!) {
+  productDelete(input: $input, synchronous: true) {
+    deletedProductId
+    userErrors { field message }
+  }
+}`;
+
+export async function deleteShopifyProduct(productId: string): Promise<void> {
+  const result = (await shopifyGraphql(PRODUCT_DELETE_MUTATION, {
+    input: { id: productId },
+  })) as { data?: { productDelete?: { deletedProductId?: string | null; userErrors?: Array<{ message?: string }> } } };
+  const errors = result.data?.productDelete?.userErrors ?? [];
+  const message = errors.map((error) => error.message).filter(Boolean).join("; ");
+  if (errors.length && !/not found|does not exist|already deleted/i.test(message)) {
+    throw new Error(message || "Shopify product delete failed");
+  }
+}
+
 export async function draftShopifyProduct(productId: string, inventoryItemId?: string): Promise<void> {
   if (inventoryItemId) await setShopifyAvailable(inventoryItemId, 0);
   const status = (await shopifyGraphql(PRODUCT_STATUS_MUTATION, {

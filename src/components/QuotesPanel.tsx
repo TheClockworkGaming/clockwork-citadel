@@ -9,6 +9,7 @@ import { cashAgreementRequired, priceSingle } from "@/lib/buy-scale";
 import { formatMoney, roundMoney } from "@/lib/money";
 import { cardImageSrc, defaultFinish, finishLabel, groupPrintings, type PrintingGroup } from "@/lib/printings";
 import { remainingQuoteLines, selectedQuoteLines, quoteIsAging, QUOTE_STATUSES, type QuoteStatus } from "@/lib/quote-lifecycle";
+import { quoteCountLabel } from "@/lib/quote-counts";
 import { cleanQuoteField, quoteLineFromVariant, repriceQuoteLine } from "@/lib/quote-line";
 import { parseQuoteCsv } from "@/lib/quote-csv";
 import { resetLinePrice, roundLineTotal, setLineUnit } from "@/lib/quote-pricing";
@@ -95,13 +96,34 @@ export function QuotesPanel({
       .finally(() => onSeedConsumed?.());
   }, [seedLine]);
 
+  async function removeQuote(id: string, status: QuoteStatus) {
+    if (status !== "Draft" && status !== "Declined") return;
+    if (!window.confirm(`Delete ${status.toLowerCase()} quote ${id}? This cannot be undone.`)) return;
+    const response = await fetch(`/api/quotes/${id}`, { method: "DELETE" });
+    if (!response.ok) {
+      const json = (await response.json().catch(() => null)) as { error?: string } | null;
+      setError(json?.error ?? "Could not delete quote");
+      return;
+    }
+    await load();
+  }
+
   async function setStatus(id: string, status: QuoteStatus) {
     const response = await fetch(`/api/quotes/${id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ status }),
     });
-    if (response.ok) await load();
+    if (!response.ok) {
+      const json = (await response.json().catch(() => null)) as { error?: string } | null;
+      setError(json?.error ?? "Could not update quote");
+      return;
+    }
+    const json = (await response.json()) as { quote?: SavedQuote };
+    if (json.quote) {
+      setQuotes((current) => current.map((quote) => (quote.id === json.quote!.id ? json.quote! : quote)));
+    }
+    await load();
   }
 
   if (workspace) {
@@ -149,7 +171,7 @@ export function QuotesPanel({
           <div>
             <strong>{clean(quote.customerName) || "Walk-in"}</strong>
             <div className="muted">
-              {[quote.id, quote.status, `${quote.lines.length} card${quote.lines.length === 1 ? "" : "s"}`, new Date(quote.updatedAt).toLocaleDateString(), clean(quote.customerEmail), clean(quote.customerPhone)].filter(Boolean).join(" · ")}
+              {[quote.id, quote.status, quoteCountLabel(quote.lines), new Date(quote.updatedAt).toLocaleDateString(), clean(quote.customerEmail), clean(quote.customerPhone)].filter(Boolean).join(" · ")}
             </div>
             <div className="quote-thumb-row">
               {quote.lines.slice(0, 6).map((line) => (
@@ -158,7 +180,7 @@ export function QuotesPanel({
             </div>
             {quoteIsAging(quote.createdAt, quote.status) ? <span className="badge warn">Aging · older than 7 days</span> : null}
           </div>
-          <div className="chip-row">
+          <div className="chip-row quote-actions">
             <button className="btn secondary" onClick={() => setWorkspace(quote)}>Open</button>
             {onOpen ? <button className="btn secondary" onClick={() => onOpen(quote)}>Counter</button> : null}
             {quote.status !== "Declined" ? (
@@ -166,6 +188,9 @@ export function QuotesPanel({
             ) : (
               <button className="btn secondary" onClick={() => setStatus(quote.id, "Draft")}>Reopen</button>
             )}
+            {quote.status === "Draft" || quote.status === "Declined" ? (
+              <button className="btn secondary" onClick={() => removeQuote(quote.id, quote.status)}>Delete quote</button>
+            ) : null}
             <a className="btn secondary" href={`/quote/${quote.id}`}>Customer view</a>
           </div>
           <div>
@@ -343,9 +368,11 @@ function QuoteWorkspace({
         json = (await response.json()) as { buy?: BuyRecord; error?: string };
       }
       if (!response.ok || !json.buy) throw new Error(json.error ?? "Could not accept the quote.");
-      const remaining = remainingQuoteLines(lines);
-      await save(remaining.length ? "Draft" : "Accepted", remaining);
-      setLines(remaining);
+      const chosenIds = new Set(chosen.map((line) => line.id));
+      const kept = lines.map((line) => (chosenIds.has(line.id) ? { ...line, accepted: true } : line));
+      const remaining = remainingQuoteLines(kept);
+      await save(remaining.length ? "Draft" : "Accepted", kept);
+      setLines(kept);
       setDone(json.buy);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Accept failed");
@@ -521,12 +548,12 @@ function QuoteWorkspace({
           const summary = lines.map((line) => `${line.name ?? line.title} ${line.condition ?? ""} x${line.qty}`).join("%0D%0A");
           window.location.href = `mailto:${customerEmail}?subject=${encodeURIComponent(`Clockwork quote ${quote.id}`)}&body=${summary}`;
         }}>Email Quote</button>
-        {status === "Draft" ? (
+        {status === "Draft" || status === "Declined" ? (
           <button className="btn secondary" onClick={async () => {
-            if (!window.confirm("Delete this draft quote?")) return;
+            if (!window.confirm(`Delete this ${status.toLowerCase()} quote?`)) return;
             await fetch(`/api/quotes/${quote.id}`, { method: "DELETE" });
             onBack();
-          }}>Delete</button>
+          }}>Delete quote</button>
         ) : null}
       </div>
       <textarea className="field" style={{ marginTop: 8, minHeight: 72 }} placeholder="Import CSV: name,set,condition,qty,finish" value={csv} onChange={(e) => setCsv(e.target.value)} />

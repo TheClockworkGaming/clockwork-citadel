@@ -100,6 +100,15 @@ export function DashboardPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [days, minPrice]);
 
+  useEffect(() => {
+    if (!goalsOpen) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setGoalsOpen(false);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [goalsOpen]);
+
   const selectedItems = useMemo(() => stale.filter((item) => selected.includes(item.id)), [stale, selected]);
   const selectedValue = selectedItems.reduce((sum, item) => sum + item.listPrice * item.qty, 0);
 
@@ -190,7 +199,7 @@ export function DashboardPanel() {
                 <td className="money">{formatMoney(row.invValue)}</td>
                 <td className="money">{formatMoney(row.costBasis)}</td>
                 <td className="money">{row.roi}%</td>
-                <td className="money">{row.avgDays}</td>
+                <td className="money">{row.avgDays < 1 ? "<1 day" : row.avgDays}</td>
               </tr>
             ))}
           </tbody>
@@ -283,17 +292,25 @@ export function DashboardPanel() {
         <div className="modal-backdrop" onClick={() => setGoalsOpen(false)}>
           <div className="modal-card" onClick={(event) => event.stopPropagation()}>
             <h2>Monthly goals</h2>
-            {(["buySpendCap", "revenueGoal", "profitGoal", "sellThroughTarget"] as const).map((key) => (
+            {([
+              ["buySpendCap", "Monthly buy spend cap"],
+              ["revenueGoal", "Monthly revenue goal"],
+              ["profitGoal", "Monthly profit goal"],
+              ["sellThroughTarget", "Sell-through target (%)"],
+            ] as const).map(([key, label]) => (
               <label key={key} className="muted" style={{ display: "block", marginTop: 8 }}>
-                {key}
+                {label}
                 <input className="field" type="number" value={goals[key]} onChange={(e) => setGoals({ ...goals, [key]: Number(e.target.value) })} />
               </label>
             ))}
-            <button className="btn" style={{ marginTop: 12 }} onClick={async () => {
-              await fetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(goals) });
-              setGoalsOpen(false);
-              await load();
-            }}>Save goals</button>
+            <div className="chip-row" style={{ marginTop: 12 }}>
+              <button className="btn" onClick={async () => {
+                await fetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(goals) });
+                setGoalsOpen(false);
+                await load();
+              }}>Save goals</button>
+              <button className="btn secondary" onClick={() => setGoalsOpen(false)}>Cancel</button>
+            </div>
           </div>
         </div>
       ) : null}

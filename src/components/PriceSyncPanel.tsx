@@ -139,7 +139,7 @@ export function PriceSyncPanel() {
         {busy ? "Syncing prices…" : "Sync Prices Now"}
       </button>
       {error ? <p className="warn-text">{error}</p> : null}
-      {!error && latest?.errors[0] ? (
+      {!error && latest && latest.status !== "ok" && latest.errors[0] ? (
         <p className="warn-text">
           {latest.errors[0].title}: {latest.errors[0].message}
         </p>

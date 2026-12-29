@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { formatMoney } from "@/lib/money";
+import type { CardVariant } from "@/lib/types";
 
 type Line = {
   name: string;
@@ -35,6 +36,8 @@ export function ReceivingPanel() {
   const [poQty, setPoQty] = useState(1);
   const [poCost, setPoCost] = useState(0);
   const [note, setNote] = useState("");
+  const [hits, setHits] = useState<CardVariant[]>([]);
+  const [searching, setSearching] = useState(false);
 
   async function load() {
     const response = await fetch("/api/receiving");
@@ -47,11 +50,49 @@ export function ReceivingPanel() {
     load().catch(() => undefined);
   }, []);
 
-  function addLine(name: string, barcode = "") {
+  useEffect(() => {
+    const query = scan.trim();
+    if (view !== "receive" || query.length < 2 || query.startsWith("CW-")) {
+      setHits([]);
+      setSearching(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setSearching(true);
+      fetch(`/api/search?q=${encodeURIComponent(query)}&game=${encodeURIComponent(game)}`, { signal: controller.signal })
+        .then((response) => response.json())
+        .then((json: { variants?: CardVariant[] }) => setHits(json.variants ?? []))
+        .catch(() => {
+          if (!controller.signal.aborted) setHits([]);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setSearching(false);
+        });
+    }, 250);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [scan, game, view]);
+
+  function addLine(name: string, barcode = "", variant?: CardVariant) {
     setLines((current) => {
-      const existing = current.find((line) => line.name === name && line.barcode === barcode);
+      const existing = current.find((line) => line.name === name && line.barcode === barcode && line.finish === (variant?.finish ?? "Normal"));
       if (existing) return current.map((line) => (line === existing ? { ...line, qty: line.qty + 1 } : line));
-      return [...current, { name, prefix: game, category, qty: 1, condition: "NM", finish: "Normal", setName: "", number: "", barcode, cost: 0, market: 0 }];
+      return [...current, {
+        name,
+        prefix: variant?.prefix ?? game,
+        category,
+        qty: 1,
+        condition: "NM",
+        finish: variant?.finish ?? "Normal",
+        setName: variant?.setName ?? "",
+        number: variant?.number ?? "",
+        barcode,
+        cost: 0,
+        market: variant?.market ?? 0,
+      }];
     });
   }
 
@@ -116,9 +157,29 @@ export function ReceivingPanel() {
               if (event.key === "Enter" && scan.trim()) {
                 addLine(scan.trim(), scan.trim().startsWith("CW-") ? scan.trim() : "");
                 setScan("");
+                setHits([]);
               }
             }}
           />
+          {searching ? <p className="muted">Searching…</p> : null}
+          {!searching && scan.trim().length >= 2 && !scan.trim().startsWith("CW-") && hits.length === 0 ? (
+            <p className="muted">No matching cards yet.</p>
+          ) : null}
+          {hits.slice(0, 8).map((variant) => (
+            <button
+              key={variant.id}
+              className="card-row"
+              style={{ width: "100%", textAlign: "left" }}
+              onClick={() => {
+                addLine(variant.name, "", variant);
+                setScan("");
+                setHits([]);
+              }}
+            >
+              <span>{variant.name} · {variant.setName} #{variant.number} · {variant.finish}</span>
+              <span className="money">{formatMoney(variant.market)}</span>
+            </button>
+          ))}
           <input className="field" style={{ marginTop: 8 }} placeholder="Supplier" value={supplier} onChange={(e) => setSupplier(e.target.value)} />
           <select className="field" style={{ marginTop: 8 }} value={poId} onChange={(e) => setPoId(e.target.value)}>
             <option value="">No purchase order</option>

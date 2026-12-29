@@ -7,8 +7,14 @@ export type SyncBadgeRun = {
 export function formatSyncBadge(
   latest: SyncBadgeRun,
   now = new Date(),
-  publish?: { pending?: number; failed?: number; posted?: number; updatedAt?: string | null } | null,
-): { label: string; live: boolean } {
+  publish?: {
+    pending?: number;
+    failed?: number;
+    posted?: number;
+    updatedAt?: string | null;
+    failures?: Array<{ title?: string; error?: string; buyId?: string }>;
+  } | null,
+): { label: string; live: boolean; detail: string } {
   if (publish && ((publish.pending ?? 0) > 0 || (publish.failed ?? 0) > 0)) {
     const stamp = publish.updatedAt || latest?.finishedAt || latest?.startedAt;
     const when = stamp
@@ -21,12 +27,16 @@ export function formatSyncBadge(
         }).format(new Date(stamp))
       : "";
     const status = (publish.failed ?? 0) > 0 ? "Publish failed" : "Publishing";
+    const detail = (publish.failures ?? [])
+      .map((failure) => `${failure.title || failure.buyId || "Card"}: ${failure.error || "Shopify publish failed"}`)
+      .join(" · ");
     return {
       label: when ? `Sync: ${status} · ${when} ET` : `Sync: ${status}`,
       live: false,
+      detail,
     };
   }
-  if (!latest) return { label: "Sync: Not run", live: false };
+  if (!latest) return { label: "Sync: Not run", live: false, detail: "" };
   const stamp = latest.finishedAt || latest.startedAt;
   const when = stamp
     ? new Intl.DateTimeFormat("en-US", {
@@ -42,5 +52,6 @@ export function formatSyncBadge(
   return {
     label: when ? `Sync: ${status} · ${when} ET` : `Sync: ${status}`,
     live: latest.status === "ok",
+    detail: "",
   };
 }

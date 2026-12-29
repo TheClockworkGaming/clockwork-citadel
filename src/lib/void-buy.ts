@@ -118,6 +118,6 @@ export async function voidBuyAndCleanupShopify(id: string): Promise<{
     return deleteBuy(id);
   });
   if (!removed) return { ok: false, missing: true, shopify: { shopifySynced: false } };
-  const shopify = await syncShopifyAfterStockChanges(targets);
+  const shopify = await syncShopifyAfterStockChanges(targets, { whenEmpty: "delete" });
   return { ok: true, shopify };
 }

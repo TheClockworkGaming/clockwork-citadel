@@ -20,6 +20,7 @@ export type PendingUnlist = {
   lastAttemptAt: string | null;
   resolvedAt: string | null;
   lastError: string | null;
+  emptyAction: "draft" | "delete";
 };
 
 type PendingRow = {
@@ -34,6 +35,7 @@ type PendingRow = {
   last_attempt_at: string | Date | null;
   resolved_at: string | Date | null;
   last_error: string | null;
+  empty_action?: string | null;
 };
 
 function toPending(row: PendingRow): PendingUnlist {
@@ -49,6 +51,7 @@ function toPending(row: PendingRow): PendingUnlist {
     lastAttemptAt: row.last_attempt_at ? new Date(row.last_attempt_at).toISOString() : null,
     resolvedAt: row.resolved_at ? new Date(row.resolved_at).toISOString() : null,
     lastError: row.last_error,
+    emptyAction: row.empty_action === "delete" ? "delete" : "draft",
   };
 }
 
@@ -116,6 +119,7 @@ export async function enqueuePendingUnlist(input: {
   shopifyProductId?: string | null;
   shopifyInventoryItemId?: string | null;
   lastError?: string | null;
+  emptyAction?: "draft" | "delete";
 }): Promise<PendingUnlist | null> {
   if (await getDryRun()) return null;
   if (shopifyMode() === "demo") return null;
@@ -129,9 +133,10 @@ export async function enqueuePendingUnlist(input: {
       `update pending_shopify_unlists
        set shopify_product_id = coalesce($2, shopify_product_id),
            shopify_inventory_item_id = coalesce($3, shopify_inventory_item_id),
-           last_error = coalesce($4, last_error)
+           last_error = coalesce($4, last_error),
+           empty_action = case when $5 = 'delete' then 'delete' else empty_action end
        where id = $1`,
-      [existing.id, input.shopifyProductId ?? null, input.shopifyInventoryItemId ?? null, input.lastError ?? null],
+      [existing.id, input.shopifyProductId ?? null, input.shopifyInventoryItemId ?? null, input.lastError ?? null, input.emptyAction ?? "draft"],
     );
     return (await getPendingUnlist(existing.id)) ?? existing;
   }
@@ -139,8 +144,8 @@ export async function enqueuePendingUnlist(input: {
   const id = unlistId();
   await sql(
     `insert into pending_shopify_unlists (
-       id, buy_id, sku, barcode, shopify_product_id, shopify_inventory_item_id, attempts, last_error
-     ) values ($1, $2, $3, $4, $5, $6, 0, $7)`,
+       id, buy_id, sku, barcode, shopify_product_id, shopify_inventory_item_id, attempts, last_error, empty_action
+     ) values ($1, $2, $3, $4, $5, $6, 0, $7, $8)`,
     [
       id,
       input.buyId ?? null,
@@ -149,6 +154,7 @@ export async function enqueuePendingUnlist(input: {
       input.shopifyProductId ?? null,
       input.shopifyInventoryItemId ?? null,
       input.lastError ?? null,
+      input.emptyAction === "delete" ? "delete" : "draft",
     ],
   );
   return getPendingUnlist(id);

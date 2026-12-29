@@ -8,6 +8,7 @@ import type { QuoteLine } from "../src/lib/types";
 const shopify = vi.hoisted(() => ({
   setShopifyAvailable: vi.fn(async () => undefined),
   draftShopifyProduct: vi.fn(async () => undefined),
+  deleteShopifyProduct: vi.fn(async () => undefined),
   shopifyGraphql: vi.fn(async () => ({ data: { productVariants: { nodes: [] } } })),
   shopifyMode: vi.fn(() => "live" as const),
   publishLineToShopify: vi.fn(async () => ({
@@ -30,6 +31,7 @@ vi.mock("../src/lib/shopify", async () => {
     shopifyMode: shopify.shopifyMode,
     setShopifyAvailable: shopify.setShopifyAvailable,
     draftShopifyProduct: shopify.draftShopifyProduct,
+    deleteShopifyProduct: shopify.deleteShopifyProduct,
     shopifyGraphql: shopify.shopifyGraphql,
     publishLineToShopify: shopify.publishLineToShopify,
   };
@@ -66,6 +68,7 @@ describe("unlist queue", () => {
   beforeEach(async () => {
     shopify.setShopifyAvailable.mockClear();
     shopify.draftShopifyProduct.mockClear();
+    shopify.deleteShopifyProduct.mockClear();
     shopify.shopifyGraphql.mockClear();
     shopify.publishLineToShopify.mockClear();
     shopify.shopifyGraphql.mockImplementation(async () => ({ data: { productVariants: { nodes: [] } } }));
@@ -107,10 +110,8 @@ describe("unlist queue", () => {
     const result = await voidBuyAndCleanupShopify(buy.id);
     expect(result.ok).toBe(true);
     expect((await getBuy(buy.id))?.voidedAt).toBeTruthy();
-    expect(shopify.draftShopifyProduct).toHaveBeenCalledWith(
-      "gid://shopify/Product/void-gone",
-      "gid://shopify/InventoryItem/void-gone",
-    );
+    expect(shopify.deleteShopifyProduct).toHaveBeenCalledWith("gid://shopify/Product/void-gone");
+    expect(shopify.draftShopifyProduct).not.toHaveBeenCalled();
   });
 
   it("enqueues a missed fast-delete and the sweep drafts, zeros, and resolves it", async () => {

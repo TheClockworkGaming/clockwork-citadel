@@ -15,7 +15,7 @@ import {
   SINGLES_SCALE,
   TAMPER_CHECKLIST,
 } from "@/lib/buy-scale";
-import { shopifyTitle, skuFor } from "@/lib/catalog-ids";
+import { shopifyTitle, skuFor, tcgplayerIdFromStock } from "@/lib/catalog-ids";
 import { cardImageSrc, finishLabel, groupPrintings, type PrintingGroup } from "@/lib/printings";
 import { CardImage } from "@/components/CardImage";
 import { CitadelEmblem } from "@/components/CitadelEmblem";
@@ -1068,6 +1068,24 @@ export function CitadelApp() {
                   <div className="muted">
                     {new Date(buy.createdAt).toLocaleString()} · {buy.payoutMode} · {buy.customer.name || "Walk-in"}
                     {buy.voidedAt ? ` · voided ${new Date(buy.voidedAt).toLocaleString()}` : ""}
+                  </div>
+                  <div className="quote-thumb-row">
+                    {buy.lines.filter((line) => line.kind === "single" && (line.name || line.title)).map((line) => (
+                      <CardImage
+                        key={`${buy.id}-${line.id}`}
+                        src={cardImageSrc({
+                          prefix: line.prefix ?? "MTG",
+                          name: line.name ?? line.title,
+                          setName: line.setName ?? "",
+                          setCode: line.setCode ?? "",
+                          number: line.number ?? "",
+                          imageUrl: line.imageUrl,
+                          imageTcgId: line.imageTcgId || tcgplayerIdFromStock({ prefix: line.prefix, variantId: line.variantId }),
+                          scryfallId: line.scryfallId,
+                        })}
+                        alt={line.name ?? line.title}
+                      />
+                    ))}
                   </div>
                   {buy.agreementRequired ? (
                     <Link href={`/agreement/${buy.id}`} className="warn-text">

@@ -7,6 +7,7 @@ import { openDymoPdf } from "@/lib/print";
 import { formatMoney } from "@/lib/money";
 import { ageDays, agingLabel, marketDelta, matchesAging, type AgingFilter } from "@/lib/inventory-aging";
 import { sourceBadge } from "@/lib/stock-intake";
+import { tcgplayerIdFromStock } from "@/lib/catalog-ids";
 import { cardImageSrc } from "@/lib/printings";
 import { CONDITIONS, type Condition, type GamePrefix, type PayoutMode } from "@/lib/types";
 
@@ -32,7 +33,21 @@ type StockItem = {
   boughtAt: string;
   loggedBy: string;
   imageUrl: string;
+  variantId: string | null;
+  sourceLineKey: string | null;
 };
+
+function stockImageSrc(item: Pick<StockItem, "prefix" | "name" | "setName" | "number" | "imageUrl" | "variantId" | "barcode" | "sourceLineKey">, large = false): string {
+  return cardImageSrc({
+    prefix: (item.prefix || "MTG") as GamePrefix,
+    name: item.name,
+    setName: item.setName,
+    setCode: "",
+    number: item.number,
+    imageUrl: item.imageUrl,
+    imageTcgId: tcgplayerIdFromStock(item),
+  }, large);
+}
 
 const CATEGORIES = [
   ["ALL", "All categories"],
@@ -176,7 +191,7 @@ export function InventoryPanel({ quoteFilter }: { quoteFilter?: string }) {
                   </td>
                   <td>
                     {item.prefix ? (
-                      <CardImage src={cardImageSrc({ prefix: (item.prefix || "MTG") as GamePrefix, name: item.name, setName: item.setName, setCode: "", number: item.number, imageUrl: item.imageUrl })} alt={item.name} />
+                      <CardImage src={stockImageSrc(item)} alt={item.name} />
                     ) : null}
                   </td>
                   <td>{item.name}</td>
@@ -315,7 +330,7 @@ function InventoryDetail({
           <button className="modal-close" onClick={onClose}>×</button>
         </div>
         <div className="modal-grid">
-          {item.prefix ? <CardImage src={cardImageSrc({ prefix, name: item.name, setName: item.setName, setCode: "", number: item.number, imageUrl: item.imageUrl })} alt={item.name} large /> : null}
+          {item.prefix ? <CardImage src={stockImageSrc(item, true)} alt={item.name} large /> : null}
           <div>
             <h2>{item.name}</h2>
             <p className="muted">{item.setName} #{item.number} · {sourceBadge(item.sourceType, item.sourceQuoteNumber)}</p>

@@ -24,18 +24,26 @@ export function isAllowedImageUrl(value: string): boolean {
 async function fetchImage(url: string): Promise<{ bytes: Buffer; type: string } | null> {
   const hit = cache().get(url);
   if (hit) return hit;
-  const response = await fetch(url, {
-    headers: { "user-agent": "ClockworkCitadel/1.0", accept: "image/*" },
-    cache: "no-store",
-  });
-  if (!response.ok) return null;
-  const type = response.headers.get("content-type") ?? "";
-  if (!type.startsWith("image/")) return null;
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (bytes.length < 32) return null;
-  const stored = { bytes, type };
-  cache().set(url, stored);
-  return stored;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const response = await fetch(url, {
+        headers: { "user-agent": "ClockworkCitadel/1.0", accept: "image/*" },
+        cache: "no-store",
+      });
+      if (!response.ok) return null;
+      const type = response.headers.get("content-type") ?? "";
+      if (!type.startsWith("image/")) return null;
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (bytes.length < 32) return null;
+      const stored = { bytes, type };
+      cache().set(url, stored);
+      return stored;
+    } catch {
+      if (attempt === 2) return null;
+      await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
+    }
+  }
+  return null;
 }
 
 async function scryfallJson(url: string): Promise<Record<string, unknown> | null> {
@@ -103,7 +111,7 @@ export async function resolveCardImage(input: {
     }
     const named = new URL("https://api.scryfall.com/cards/named");
     named.searchParams.set("exact", input.name);
-    if (input.setName) named.searchParams.set("set", input.setName);
+    if (input.setCode) named.searchParams.set("set", input.setCode);
     let card = await scryfallJson(named.toString());
     if (!card) {
       const fallback = new URL("https://api.scryfall.com/cards/named");

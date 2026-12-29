@@ -73,6 +73,10 @@ export function cardImageSrc(
     number: group.number,
   });
   if (group.imageTcgId) params.set("tcgplayerId", group.imageTcgId);
+  else if (group.imageUrl) {
+    const fromUrl = group.imageUrl.match(/\/product\/(\d{1,10})_/);
+    if (fromUrl?.[1]) params.set("tcgplayerId", fromUrl[1]);
+  }
   if (group.scryfallId) params.set("scryfallId", group.scryfallId);
   if (group.imageUrl) params.set("imageUrl", group.imageUrl);
   if (large) params.set("size", "large");

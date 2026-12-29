@@ -45,6 +45,33 @@ export function variantIdFromBarcode(barcode: string): string {
   return value.startsWith("CW-") ? value.slice(3) : "";
 }
 
+function numericTcgplayerId(value: string, prefix?: string | null): string {
+  const cleaned = value.trim().replace(/^CW-/, "");
+  if (!cleaned) return "";
+  const parts = cleaned.split("-");
+  const start = prefix && parts[0] === prefix ? 1 : 0;
+  const id = parts[start] ?? "";
+  return /^\d{1,10}$/.test(id) ? id : "";
+}
+
+/** Numeric TCGplayer product id from a Citadel variant id, barcode, SKU, or source line key. */
+export function tcgplayerIdFromStock(item: {
+  prefix?: string | null;
+  variantId?: string | null;
+  barcode?: string | null;
+  sourceLineKey?: string | null;
+}): string {
+  return (
+    numericTcgplayerId(item.variantId ?? "", item.prefix) ||
+    numericTcgplayerId(item.barcode ?? "", item.prefix) ||
+    numericTcgplayerId(item.sourceLineKey ?? "", item.prefix)
+  );
+}
+
+export function tcgplayerImageUrl(tcgplayerId: string): string {
+  return /^\d{1,10}$/.test(tcgplayerId) ? `https://tcgplayer-cdn.tcgplayer.com/product/${tcgplayerId}_200w.jpg` : "";
+}
+
 export function barcodeFor(prefix: GamePrefix | string, tcgId: string, finish: Finish, fallbackSku = ""): string {
   const cleanPrefix = String(prefix ?? "").trim().toUpperCase();
   const cleanId = String(tcgId ?? "").trim();

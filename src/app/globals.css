@@ -732,6 +732,19 @@ button { cursor: pointer; }
   aspect-ratio: 5 / 7;
 }
 
+.card-art-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  background: #1b2832;
+  color: #e0c27a;
+  font-size: 10px;
+  line-height: 1.2;
+  text-align: center;
+  overflow: hidden;
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;

@@ -1,4 +1,4 @@
-import { resolveCardImage } from "@/lib/card-image";
+import { placeholderSvg, resolveCardImage } from "@/lib/card-image";
 import { requireStaff } from "@/lib/staff-auth";
 
 export const runtime = "nodejs";
@@ -32,7 +32,15 @@ export async function GET(request: Request) {
     scryfallId,
     imageUrl,
     large,
-  });
+  }).catch(() => ({ svg: "" }));
+  if ("svg" in resolved && !resolved.svg) {
+    return new Response(placeholderSvg(name || "Card", setName || "", prefix || "TCG"), {
+      headers: {
+        "content-type": "image/svg+xml; charset=utf-8",
+        "cache-control": "private, max-age=60",
+      },
+    });
+  }
 
   if ("svg" in resolved) {
     return new Response(resolved.svg, {

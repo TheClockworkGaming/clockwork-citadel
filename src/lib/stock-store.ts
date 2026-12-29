@@ -1,4 +1,4 @@
-import { barcodeFor, variantIdFromBarcode } from "./catalog-ids";
+import { barcodeFor, tcgplayerIdFromStock, tcgplayerImageUrl, variantIdFromBarcode } from "./catalog-ids";
 import { sql } from "./db";
 import { listAllBuys } from "./store";
 import { stockFromBuyLine, type StockIntakeInput, type StockSourceType } from "./stock-intake";
@@ -122,7 +122,34 @@ function toItem(row: StockRow): StockItem {
   };
 }
 
+export async function backfillMissingStockImages(): Promise<number> {
+  const rows = await sql<{
+    id: string;
+    prefix: string;
+    variant_id: string | null;
+    barcode: string;
+    source_line_key: string | null;
+    source_buy_id: string | null;
+    customer_name: string | null;
+  }>(
+    `select stock_items.id, stock_items.prefix, stock_items.variant_id, stock_items.barcode, stock_items.source_line_key, stock_items.source_buy_id, buys.customer_name
+     from stock_items
+     left join buys on buys.id = stock_items.source_buy_id
+     where stock_items.image_url is null or stock_items.image_url = ''`,
+  );
+  let updated = 0;
+  for (const row of rows) {
+    if ((row.customer_name ?? "").trim().toUpperCase().startsWith("TAXXIS TEST")) continue;
+    const imageUrl = tcgplayerImageUrl(tcgplayerIdFromStock({ prefix: row.prefix, variantId: row.variant_id, barcode: row.barcode, sourceLineKey: row.source_line_key }));
+    if (!imageUrl) continue;
+    await sql("update stock_items set image_url = $2 where id = $1 and (image_url is null or image_url = '')", [row.id, imageUrl]);
+    updated += 1;
+  }
+  return updated;
+}
+
 export async function listStock(): Promise<StockItem[]> {
+  await backfillMissingStockImages().catch(() => 0);
   const rows = await sql<StockRow>("select * from stock_items order by intake_at desc");
   return rows.map(toItem);
 }

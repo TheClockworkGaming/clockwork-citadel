@@ -1,4 +1,4 @@
-import { barcodeFor, tcgIdFromVariantId } from "./catalog-ids";
+import { barcodeFor, tcgIdFromVariantId, tcgplayerIdFromStock, tcgplayerImageUrl } from "./catalog-ids";
 import type { BuyRecord, PayoutMode, QuoteLine } from "./types";
 
 export type StockSourceType = "quick_buy" | "quote" | "receiving" | "import";
@@ -83,7 +83,7 @@ export function stockFromBuyLine(
     payoutType: payout,
     boughtAt: buy.createdAt,
     loggedBy: options.loggedBy ?? "",
-    imageUrl: line.imageUrl ?? "",
+    imageUrl: line.imageUrl || tcgplayerImageUrl(tcgplayerIdFromStock({ prefix: line.prefix, variantId: line.variantId, barcode })),
     sourceLineKey: line.id || `${buy.id}-${index}`,
     variantId: line.variantId ?? "",
   };

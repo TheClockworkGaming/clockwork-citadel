@@ -161,10 +161,8 @@ describe("unlist queue", () => {
 
     const swept = await sweepPendingUnlists();
     expect(swept.swept).toBeGreaterThan(0);
-    expect(shopify.draftShopifyProduct).toHaveBeenCalledWith(
-      "gid://shopify/Product/queue-sweep",
-      "gid://shopify/InventoryItem/queue-sweep",
-    );
+    expect(shopify.deleteShopifyProduct).toHaveBeenCalledWith("gid://shopify/Product/queue-sweep");
+    expect(shopify.draftShopifyProduct).not.toHaveBeenCalled();
     const resolved = await getPendingUnlist(queued[0]!.id);
     expect(resolved?.resolvedAt).toBeTruthy();
     expect((await listUnresolvedUnlists()).some((row) => row.id === queued[0]!.id)).toBe(false);
@@ -197,10 +195,8 @@ describe("unlist queue", () => {
       productId: "gid://shopify/Product/queue-push",
       inventoryItemId: "gid://shopify/InventoryItem/queue-push",
     });
-    expect(shopify.draftShopifyProduct).toHaveBeenCalledWith(
-      "gid://shopify/Product/queue-push",
-      "gid://shopify/InventoryItem/queue-push",
-    );
+    expect(shopify.deleteShopifyProduct).toHaveBeenCalledWith("gid://shopify/Product/queue-push");
+    expect(shopify.draftShopifyProduct).not.toHaveBeenCalled();
     expect((await listUnresolvedUnlists()).some((row) => row.buyId === committed.buy.id)).toBe(false);
   }, 15000);
 });

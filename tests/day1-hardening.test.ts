@@ -12,6 +12,7 @@ import type { QuoteLine } from "../src/lib/types";
 const shopify = vi.hoisted(() => ({
   setShopifyAvailable: vi.fn(async () => undefined),
   draftShopifyProduct: vi.fn(async () => undefined),
+  deleteShopifyProduct: vi.fn(async () => undefined),
   shopifyGraphql: vi.fn(async () => ({ data: { productVariants: { nodes: [] } } })),
   shopifyMode: vi.fn(() => "live" as const),
   publishLineToShopify: vi.fn(async () => ({
@@ -34,6 +35,7 @@ vi.mock("../src/lib/shopify", async () => {
     shopifyMode: shopify.shopifyMode,
     setShopifyAvailable: shopify.setShopifyAvailable,
     draftShopifyProduct: shopify.draftShopifyProduct,
+    deleteShopifyProduct: shopify.deleteShopifyProduct,
     shopifyGraphql: shopify.shopifyGraphql,
     publishLineToShopify: shopify.publishLineToShopify,
   };
@@ -70,6 +72,7 @@ describe("day-1 hardening", () => {
   beforeEach(() => {
     shopify.setShopifyAvailable.mockClear();
     shopify.draftShopifyProduct.mockClear();
+    shopify.deleteShopifyProduct.mockClear();
     shopify.shopifyGraphql.mockClear();
     shopify.publishLineToShopify.mockClear();
   });
@@ -205,7 +208,7 @@ describe("day-1 hardening", () => {
       await deleteBuy(buy.id);
     });
     await syncShopifyAfterStockChanges(doomed.map((item) => ({ ...item, shopifyProductId: "gid://shopify/Product/2", shopifyInventoryItemId: "gid://shopify/InventoryItem/2" })));
-    expect(shopify.draftShopifyProduct.mock.calls.length + shopify.setShopifyAvailable.mock.calls.length).toBeGreaterThan(1);
+    expect(shopify.deleteShopifyProduct.mock.calls.length + shopify.setShopifyAvailable.mock.calls.length).toBeGreaterThan(1);
     expect((await getCopyCounts())["MTG-CAP1-NORMAL"] ?? 0).toBeLessThan((beforeVoid["MTG-CAP1-NORMAL"] ?? 0) + 1);
     expect((await getBuy(buy.id))?.voidedAt).toBeTruthy();
     expect(second.id).toBeTruthy();
@@ -262,7 +265,8 @@ describe("day-1 hardening", () => {
     });
     await syncBuyToShopify(during.buy);
     expect(shopify.publishLineToShopify).toHaveBeenCalled();
-    expect(shopify.draftShopifyProduct).toHaveBeenCalledWith("gid://shopify/Product/race", "gid://shopify/InventoryItem/race");
+    expect(shopify.deleteShopifyProduct).toHaveBeenCalledWith("gid://shopify/Product/race");
+    expect(shopify.draftShopifyProduct).not.toHaveBeenCalled();
 
     shopify.shopifyGraphql.mockImplementation(async (_query: string, variables: { query?: string }) => {
       if (String(variables.query ?? "").includes("sku:MTG-RACEC-NORMAL-NM")) {
@@ -299,7 +303,8 @@ describe("day-1 hardening", () => {
     expect(await deleteStockItem(skuOnly.id)).toBe(true);
     const synced = await syncShopifyAfterStockChange(skuOnly);
     expect(synced.shopifySynced).toBe(true);
-    expect(shopify.draftShopifyProduct).toHaveBeenCalledWith("gid://shopify/Product/sku", "gid://shopify/InventoryItem/sku");
+    expect(shopify.deleteShopifyProduct).toHaveBeenCalledWith("gid://shopify/Product/sku");
+    expect(shopify.draftShopifyProduct).not.toHaveBeenCalled();
   });
 
   it("does not backfill stock on every listStock read", () => {

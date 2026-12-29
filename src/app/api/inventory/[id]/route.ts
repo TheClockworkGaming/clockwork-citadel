@@ -1,3 +1,4 @@
+import { writeAudit } from "@/lib/audit";
 import { skuForStockItem } from "@/lib/catalog-ids";
 import { cancelPublishJobsForLine } from "@/lib/shopify-publish-queue";
 import { syncShopifyAfterStockChange } from "@/lib/shopify-unlist";
@@ -75,5 +76,6 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   if (!removed) return Response.json({ error: "Inventory item not found." }, { status: 404 });
   await cancelPublishJobsForLine(current.sourceBuyId, current.sourceLineKey, skuForStockItem(current));
   const shopify = await syncShopifyAfterStockChange(current);
+  await writeAudit(identity.email, "stock_removed", `${current.name} ${current.barcode} ${skuForStockItem(current)}`).catch(() => undefined);
   return Response.json({ ok: true, shopifySynced: shopify.shopifySynced, warning: shopify.warning }, { headers: { "cache-control": "private, no-store" } });
 }

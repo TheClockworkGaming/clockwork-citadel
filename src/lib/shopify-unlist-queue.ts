@@ -51,7 +51,7 @@ function toPending(row: PendingRow): PendingUnlist {
     lastAttemptAt: row.last_attempt_at ? new Date(row.last_attempt_at).toISOString() : null,
     resolvedAt: row.resolved_at ? new Date(row.resolved_at).toISOString() : null,
     lastError: row.last_error,
-    emptyAction: row.empty_action === "delete" ? "delete" : "draft",
+    emptyAction: row.empty_action === "draft" ? "draft" : "delete",
   };
 }
 
@@ -134,9 +134,9 @@ export async function enqueuePendingUnlist(input: {
        set shopify_product_id = coalesce($2, shopify_product_id),
            shopify_inventory_item_id = coalesce($3, shopify_inventory_item_id),
            last_error = coalesce($4, last_error),
-           empty_action = case when $5 = 'delete' then 'delete' else empty_action end
+           empty_action = case when $5 = 'draft' then empty_action else 'delete' end
        where id = $1`,
-      [existing.id, input.shopifyProductId ?? null, input.shopifyInventoryItemId ?? null, input.lastError ?? null, input.emptyAction ?? "draft"],
+      [existing.id, input.shopifyProductId ?? null, input.shopifyInventoryItemId ?? null, input.lastError ?? null, input.emptyAction ?? "delete"],
     );
     return (await getPendingUnlist(existing.id)) ?? existing;
   }
@@ -154,7 +154,7 @@ export async function enqueuePendingUnlist(input: {
       input.shopifyProductId ?? null,
       input.shopifyInventoryItemId ?? null,
       input.lastError ?? null,
-      input.emptyAction === "delete" ? "delete" : "draft",
+      input.emptyAction === "draft" ? "draft" : "delete",
     ],
   );
   return getPendingUnlist(id);

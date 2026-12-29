@@ -23,6 +23,8 @@ function tick(): void {
     tickerState.citadelUnlistSweepRunning = true;
     void import("./shopify-unlist")
       .then((mod) => mod.sweepPendingUnlists())
+      .then(() => import("./shopify-draft-sweep"))
+      .then((mod) => mod.sweepOrphanDraftProducts())
       .catch(() => undefined)
       .finally(() => {
         tickerState.citadelUnlistSweepRunning = false;

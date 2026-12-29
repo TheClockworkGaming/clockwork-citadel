@@ -72,14 +72,14 @@ export async function reconcileShopifyQuantity(input: {
     return;
   }
   if (!input.productId) throw new Error("Shopify product is missing.");
-  if (input.whenEmpty === "delete") {
-    await deleteShopifyProduct(input.productId);
+  if (input.whenEmpty === "draft") {
+    await draftShopifyProduct(input.productId, input.inventoryItemId);
     return;
   }
-  await draftShopifyProduct(input.productId, input.inventoryItemId);
+  await deleteShopifyProduct(input.productId);
 }
 
-async function enqueueFromStock(item: StockItem, error: string, whenEmpty: EmptyShopifyAction = "draft"): Promise<void> {
+async function enqueueFromStock(item: StockItem, error: string, whenEmpty: EmptyShopifyAction = "delete"): Promise<void> {
   const keys = keysForStockItem(item);
   await enqueuePendingUnlist({
     ...keys,
@@ -92,7 +92,7 @@ export async function syncShopifyAfterStockChange(
   item: StockItem,
   options: { whenEmpty?: EmptyShopifyAction } = {},
 ): Promise<ShopifySyncResult> {
-  const whenEmpty = options.whenEmpty ?? "draft";
+  const whenEmpty = options.whenEmpty ?? "delete";
   if (await getDryRun()) return { shopifySynced: false, warning: "Dry Run Mode skipped the Shopify stock update." };
   if (shopifyMode() === "demo") return { shopifySynced: false, warning: "Shopify credentials are not configured on this server." };
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { isCitadelDraftCandidate, isProtectedDec26Product } from "../src/lib/shopify-draft-sweep";
 import { tcgplayerIdFromStock, tcgplayerImageUrl } from "../src/lib/catalog-ids";
 import { commitBuy } from "../src/lib/buy-commit";
 import { sql } from "../src/lib/db";
@@ -30,6 +31,34 @@ const line: QuoteLine = {
   setName: "ME: 30th Celebration",
   number: "154/128",
 };
+
+describe("delete means delete", () => {
+  it("selects only zero-stock Citadel draft singles and protects Dec 26 products", () => {
+    const ahri = {
+      id: "gid://shopify/Product/9330681381062",
+      title: "RB - Ahri, Confident (K/DA Special Art Card) [Radiance #SP1/005] (Foil, NM)",
+      status: "DRAFT",
+      createdAt: "2026-12-29T17:58:16Z",
+      totalInventory: 0,
+      handle: "citadel-rb-722845-foil-nm",
+      sku: "RB-722845-FOIL-NM",
+    };
+    expect(isCitadelDraftCandidate(ahri)).toBe(true);
+    expect(isCitadelDraftCandidate({ ...ahri, status: "ACTIVE", totalInventory: 2 })).toBe(false);
+    expect(isProtectedDec26Product({
+      createdAt: "2026-12-26T15:00:00Z",
+      sku: "MTG-FRA-PBP",
+      title: "MTG - Reality Fracture Play Booster Pack",
+    })).toBe(true);
+    expect(isCitadelDraftCandidate({
+      ...ahri,
+      createdAt: "2026-12-26T15:00:00Z",
+      sku: "MTG-SLD-ATLA-LTL-RF",
+      title: "MTG - Secret Lair x Avatar: The Last Airbender: A Lot to Learn (Rainbow Foil)",
+      handle: "secret-lair",
+    })).toBe(false);
+  });
+});
 
 describe("inventory images", () => {
   it("reads the TCGplayer id from a stock variant and builds a CDN image URL", () => {

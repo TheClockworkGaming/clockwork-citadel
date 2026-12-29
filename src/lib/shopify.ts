@@ -479,6 +479,70 @@ export async function draftShopifyProduct(productId: string, inventoryItemId?: s
   }
 }
 
+const DRAFT_PRODUCTS_QUERY = `query draftProducts($cursor: String) {
+  products(first: 50, after: $cursor, query: "status:draft") {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      id
+      title
+      status
+      createdAt
+      totalInventory
+      handle
+      variants(first: 1) { nodes { sku } }
+    }
+  }
+}`;
+
+export type DraftShopifyProduct = {
+  id: string;
+  title: string;
+  status: string;
+  createdAt: string;
+  totalInventory: number;
+  handle: string;
+  sku: string;
+};
+
+export async function listDraftShopifyProducts(): Promise<DraftShopifyProduct[]> {
+  const found: DraftShopifyProduct[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < 10; page += 1) {
+    const result = (await shopifyGraphql(DRAFT_PRODUCTS_QUERY, { cursor })) as {
+      data?: {
+        products?: {
+          pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+          nodes?: Array<{
+            id?: string;
+            title?: string;
+            status?: string;
+            createdAt?: string;
+            totalInventory?: number;
+            handle?: string;
+            variants?: { nodes?: Array<{ sku?: string | null }> };
+          }>;
+        };
+      };
+    };
+    for (const node of result.data?.products?.nodes ?? []) {
+      if (!node.id) continue;
+      found.push({
+        id: node.id,
+        title: node.title ?? "",
+        status: node.status ?? "",
+        createdAt: node.createdAt ?? "",
+        totalInventory: Number(node.totalInventory ?? 0),
+        handle: node.handle ?? "",
+        sku: node.variants?.nodes?.[0]?.sku ?? "",
+      });
+    }
+    if (!result.data?.products?.pageInfo?.hasNextPage) break;
+    cursor = result.data.products.pageInfo.endCursor ?? null;
+    if (!cursor) break;
+  }
+  return found;
+}
+
 export function citadelHandle(sku: string): string {
   return `citadel-${sku.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`.slice(0, 100);
 }

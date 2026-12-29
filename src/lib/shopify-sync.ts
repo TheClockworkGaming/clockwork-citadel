@@ -84,7 +84,7 @@ export async function reconcileAfterShopifyPush(input: {
         variantId: input.variant.id,
       });
   if (ids.productId || ids.inventoryItemId) {
-    await reconcileShopifyQuantity({ ...ids, remainingQty: 0, whenEmpty: active ? "draft" : "delete" });
+    await reconcileShopifyQuantity({ ...ids, remainingQty: 0, whenEmpty: "delete" });
   }
   return { aborted: true, remainingQty: 0 };
 }

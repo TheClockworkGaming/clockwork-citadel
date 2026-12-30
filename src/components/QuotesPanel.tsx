@@ -10,6 +10,7 @@ import { formatMoney, roundMoney } from "@/lib/money";
 import { cardImageSrc, defaultFinish, finishLabel, groupPrintings, type PrintingGroup } from "@/lib/printings";
 import { remainingQuoteLines, selectedQuoteLines, quoteIsAging, QUOTE_STATUSES, type QuoteStatus } from "@/lib/quote-lifecycle";
 import { quoteCopyCount, quoteCountLabel } from "@/lib/quote-counts";
+import { restoreSnapshot, roundAllSelected, snapshotPrices, type RoundSnapshot } from "@/lib/quote-round-all";
 import { cleanQuoteField, quoteLineFromVariant, repriceQuoteLine } from "@/lib/quote-line";
 import { parseQuoteCsv } from "@/lib/quote-csv";
 import { resetLinePrice, roundLineTotal, setLineUnit } from "@/lib/quote-pricing";
@@ -26,6 +27,7 @@ type SavedQuote = {
   staffNotes: string;
   payoutMode: PayoutMode;
   lines: QuoteLine[];
+  rounding?: { snapshot: Record<string, { cashEach: number; creditEach: number; priceEdited: boolean }>; lines: QuoteLine[] } | null;
 };
 
 const GAMES_FILTER: Array<[GamePrefix | "ALL", string]> = [
@@ -220,6 +222,9 @@ function QuoteWorkspace({
   const [customerPhone, setCustomerPhone] = useState(clean(quote.customerPhone));
   const [staffNotes, setStaffNotes] = useState(clean(quote.staffNotes));
   const [lines, setLines] = useState<QuoteLine[]>(quote.lines.map((line) => ({ ...line, accepted: line.accepted !== false, linePayout: line.linePayout ?? quote.payoutMode })));
+  const [rounding, setRounding] = useState<{ snapshot: RoundSnapshot; beforeCash: number; beforeCredit: number; afterCash: number; afterCredit: number } | null>(
+    quote.rounding?.snapshot ? { snapshot: quote.rounding.snapshot, beforeCash: 0, beforeCredit: 0, afterCash: 0, afterCredit: 0 } : null,
+  );
   const [status, setStatus] = useState<QuoteStatus>(quote.status);
   const [view, setView] = useState<"list" | "grid">("list");
   const [query, setQuery] = useState("");
@@ -272,6 +277,7 @@ function QuoteWorkspace({
         staffNotes,
         payoutMode: cashTotal >= creditTotal ? "cash" : "credit",
         lines: nextLines,
+        rounding: rounding ? { snapshot: rounding.snapshot, lines: nextLines } : null,
       }),
     });
     const json = (await response.json()) as { quote?: SavedQuote; error?: string };
@@ -290,8 +296,24 @@ function QuoteWorkspace({
     return saved;
   }
 
+  function editLines(updater: (current: QuoteLine[]) => QuoteLine[]) {
+    setLines((current) => {
+      const base = rounding ? restoreSnapshot(current, rounding.snapshot) : current;
+      if (rounding) {
+        setRounding(null);
+        setNotice("Rounding was cleared. Round again after this change.");
+      }
+      return updater(base);
+    });
+  }
+
   function addVariant(variant: CardVariant, condition: Condition = "NM", qty = 1, hotlist = false, paidEach?: number, linePayout: PayoutMode = "cash") {
-    const next = [...lines, quoteLineFromVariant(variant, condition, qty, hotlist, paidEach, linePayout)];
+    const base = rounding ? restoreSnapshot(lines, rounding.snapshot) : lines;
+    if (rounding) {
+      setRounding(null);
+      setNotice("Rounding was cleared. Round again after this change.");
+    }
+    const next = [...base, quoteLineFromVariant(variant, condition, qty, hotlist, paidEach, linePayout)];
     setLines(next);
     setOpenPrinting(null);
     setQuery("");
@@ -299,7 +321,12 @@ function QuoteWorkspace({
   }
 
   async function refreshPrices() {
-    const next = [...lines];
+    const base = rounding ? restoreSnapshot(lines, rounding.snapshot) : lines;
+    if (rounding) {
+      setRounding(null);
+      setNotice("Rounding was cleared. Round again after this change.");
+    }
+    const next = [...base];
     for (let index = 0; index < next.length; index += 1) {
       const line = next[index]!;
       if (line.kind !== "single" || !line.name || !line.condition || !line.prefix) continue;
@@ -433,7 +460,7 @@ function QuoteWorkspace({
         <select className="field" defaultValue="" onChange={(e) => {
           const condition = e.target.value as Condition;
           if (!condition) return;
-          setLines(lines.map((line) => {
+          editLines((current) => current.map((line) => {
             if (line.kind !== "single" || !line.prefix) return line;
             const cash = priceSingle({ prefix: line.prefix, market: line.market, condition, payout: "cash", hotlist: line.hotlist, newSet: line.newSet });
             const credit = priceSingle({ prefix: line.prefix, market: line.market, condition, payout: "credit", hotlist: line.hotlist, newSet: line.newSet });
@@ -443,21 +470,43 @@ function QuoteWorkspace({
           <option value="">Set all conditions</option>
           {CONDITIONS.map((condition) => <option key={condition} value={condition}>{condition}</option>)}
         </select>
-        <button className="chip" onClick={() => setLines(lines.map((line) => ({ ...line, linePayout: "cash" })))}>All Cash</button>
-        <button className="chip" onClick={() => setLines(lines.map((line) => ({ ...line, linePayout: "credit" })))}>All Credit</button>
-        <button className="chip" onClick={() => setLines(lines.map((line) => ({ ...line, accepted: true })))}>Select All</button>
-        <button className="chip" onClick={() => setLines(lines.map((line) => ({ ...line, accepted: false })))}>Select None</button>
+        <button className="chip" onClick={() => editLines((current) => current.map((line) => ({ ...line, linePayout: "cash" })))}>All Cash</button>
+        <button className="chip" onClick={() => editLines((current) => current.map((line) => ({ ...line, linePayout: "credit" })))}>All Credit</button>
+        <button className="chip" onClick={() => editLines((current) => current.map((line) => ({ ...line, accepted: true })))}>Select All</button>
+        <button className="chip" onClick={() => editLines((current) => current.map((line) => ({ ...line, accepted: false })))}>Select None</button>
         <button className="chip" onClick={() => refreshPrices().catch(() => setNotice("Could not refresh prices"))}>Refresh Prices</button>
+        <button className="chip" onClick={() => {
+          if (rounding) return;
+          const before = lines;
+          const result = roundAllSelected(before);
+          setLines(result.lines);
+          setRounding({
+            snapshot: snapshotPrices(before),
+            beforeCash: result.beforeCash,
+            beforeCredit: result.beforeCredit,
+            afterCash: result.afterCash,
+            afterCredit: result.afterCredit,
+          });
+          setNotice(result.note || `Rounded cash ${formatMoney(result.beforeCash)} to ${formatMoney(result.afterCash)} and credit ${formatMoney(result.beforeCredit)} to ${formatMoney(result.afterCredit)}.`);
+        }}>Round all</button>
+        {rounding ? (
+          <button className="chip" onClick={() => {
+            setLines((current) => restoreSnapshot(current, rounding.snapshot));
+            setRounding(null);
+            setNotice("Restored the prices from before Round all.");
+          }}>Undo rounding</button>
+        ) : null}
       </div>
+      {rounding ? <p className="muted">Before cash {formatMoney(rounding.beforeCash)} · credit {formatMoney(rounding.beforeCredit)}. After cash {formatMoney(rounding.afterCash)} · credit {formatMoney(rounding.afterCredit)}.</p> : null}
 
       <div className={view === "grid" ? "quote-grid" : "quote-list"}>
-        {lines.map((line) => {
+        {[...lines].reverse().map((line) => {
           const payout = line.linePayout ?? "cash";
           const scale = payout === "cash" ? (line.scaleCashEach ?? line.cashEach) : (line.scaleCreditEach ?? line.creditEach);
           return (
             <article className={view === "grid" ? "panel quote-grid-card" : "quote-list-row"} key={line.id}>
               <label className="quote-check">
-                <input type="checkbox" checked={line.accepted !== false} onChange={(e) => setLines(lines.map((item) => item.id === line.id ? { ...item, accepted: e.target.checked } : item))} />
+                <input type="checkbox" checked={line.accepted !== false} onChange={(e) => editLines((current) => current.map((item) => item.id === line.id ? { ...item, accepted: e.target.checked } : item))} />
               </label>
               {line.name && line.prefix ? (
                 <CardImage src={cardImageSrc({ prefix: line.prefix, name: line.name, setName: line.setName ?? "", setCode: line.setCode ?? "", number: line.number ?? "", imageUrl: line.imageUrl, imageTcgId: line.imageTcgId, scryfallId: line.scryfallId })} alt={line.name} />
@@ -468,7 +517,7 @@ function QuoteWorkspace({
                 <div className="quote-line-controls">
                   <select className="field" value={line.condition ?? "NM"} onChange={(e) => {
                     const condition = e.target.value as Condition;
-                    setLines(lines.map((item) => item.id === line.id ? repriceQuoteLine(item, condition) : item));
+                    editLines((current) => current.map((item) => item.id === line.id ? repriceQuoteLine(item, condition) : item));
                   }}>
                     {CONDITIONS.map((condition) => <option key={condition} value={condition}>{condition}</option>)}
                   </select>
@@ -490,7 +539,7 @@ function QuoteWorkspace({
                         }
                         const cash = priceSingle({ prefix: line.prefix, market: match.market, condition: line.condition, payout: "cash", hotlist: line.hotlist, newSet: Boolean(match.newSet) });
                         const credit = priceSingle({ prefix: line.prefix, market: match.market, condition: line.condition, payout: "credit", hotlist: line.hotlist, newSet: Boolean(match.newSet) });
-                        setLines((current) => current.map((item) => item.id === line.id ? {
+                        editLines((current) => current.map((item) => item.id === line.id ? {
                           ...item,
                           variantId: match.id,
                           finish: match.finish,
@@ -507,18 +556,18 @@ function QuoteWorkspace({
                     {line.prefix && line.finish ? finishLabel(line.prefix, line.finish) : line.finish || "Finish"}
                   </button>
                   <div className="stepper">
-                    <button type="button" onClick={() => setLines(lines.map((item) => item.id === line.id ? { ...item, qty: Math.max(1, item.qty - 1) } : item))}>−</button>
+                    <button type="button" onClick={() => editLines((current) => current.map((item) => item.id === line.id ? { ...item, qty: Math.max(1, item.qty - 1) } : item))}>−</button>
                     <span>{line.qty}</span>
-                    <button type="button" onClick={() => setLines(lines.map((item) => item.id === line.id ? { ...item, qty: item.qty + 1 } : item))}>+</button>
+                    <button type="button" onClick={() => editLines((current) => current.map((item) => item.id === line.id ? { ...item, qty: item.qty + 1 } : item))}>+</button>
                   </div>
-                  <button className={`chip ${payout === "cash" ? "active" : ""}`} onClick={() => setLines(lines.map((item) => item.id === line.id ? { ...item, linePayout: "cash" } : item))}>$</button>
-                  <button className={`chip ${payout === "credit" ? "active" : ""}`} onClick={() => setLines(lines.map((item) => item.id === line.id ? { ...item, linePayout: "credit" } : item))}>CR</button>
-                  <input className="price-input" type="number" step="0.01" value={lineOffer(line)} onChange={(e) => setLines(lines.map((item) => item.id === line.id ? setLineUnit(item, payout, Number(e.target.value)) : item))} />
+                  <button className={`chip ${payout === "cash" ? "active" : ""}`} onClick={() => editLines((current) => current.map((item) => item.id === line.id ? { ...item, linePayout: "cash" } : item))}>$</button>
+                  <button className={`chip ${payout === "credit" ? "active" : ""}`} onClick={() => editLines((current) => current.map((item) => item.id === line.id ? { ...item, linePayout: "credit" } : item))}>CR</button>
+                  <input className="price-input" type="number" step="0.01" value={lineOffer(line)} onChange={(e) => editLines((current) => current.map((item) => item.id === line.id ? setLineUnit(item, payout, Number(e.target.value)) : item))} />
                   {line.priceEdited ? <span className="was-now"><s>{formatMoney(scale)}</s><strong>{formatMoney(lineOffer(line))}</strong></span> : null}
-                  {line.priceEdited ? <button className="btn secondary" onClick={() => setLines(lines.map((item) => item.id === line.id ? resetLinePrice(item) : item))}>Reset</button> : null}
-                  <button className="chip" onClick={() => setLines(lines.map((item) => item.id === line.id ? roundLineTotal(item, payout, "down") : item))}>Round $</button>
+                  {line.priceEdited ? <button className="btn secondary" onClick={() => editLines((current) => current.map((item) => item.id === line.id ? resetLinePrice(item) : item))}>Reset</button> : null}
+                  <button className="chip" disabled={lineOffer(line) < 1} onClick={() => editLines((current) => current.map((item) => item.id === line.id ? roundLineTotal(item, payout, "down") : item))}>Round $</button>
                   <span className={`badge ${line.capUsed >= line.cap ? "bad" : ""}`}>{line.capUsed}/{line.cap} cap</span>
-                  <button className="btn secondary" aria-label={`Remove ${line.title}`} onClick={() => setLines(lines.filter((item) => item.id !== line.id))}>Remove</button>
+                  <button className="btn secondary" aria-label={`Remove ${line.title}`} onClick={() => editLines((current) => current.filter((item) => item.id !== line.id))}>Remove</button>
                 </div>
               </div>
             </article>
@@ -532,7 +581,7 @@ function QuoteWorkspace({
         <p className="credit-text">Store Credit Value ({quoteCopyCount(creditLines)} {quoteCopyCount(creditLines) === 1 ? "card" : "cards"}): {formatMoney(creditTotal)}</p>
         <p className="money">Quote Total: {formatMoney(grandTotal)}</p>
         {agreementRequired ? <p className="warn-text">Cash total over $200: purchase agreement and under-18 parent signature if needed.</p> : null}
-        {selected.some((line) => line.ownerApproval || line.market > 250) ? <p className="warn-text">Owner approval PIN is required for a card over $250.</p> : null}
+        {selected.some((line) => line.ownerApproval || line.market > 250 || line.cashEach > 250 || line.creditEach > 250) ? <p className="warn-text">Owner approval PIN is required for a card over $250.</p> : null}
         <div className="chip-row" style={{ marginTop: 10 }}>
           <button className="btn secondary" onClick={() => save("Draft").catch((err: unknown) => setNotice(err instanceof Error ? err.message : "Save failed"))}>Save Draft</button>
           <button className="btn secondary" onClick={() => save("Sent").catch((err: unknown) => setNotice(err instanceof Error ? err.message : "Could not mark sent"))}>Mark Sent</button>

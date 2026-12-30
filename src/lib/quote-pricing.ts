@@ -28,9 +28,13 @@ export function setLineUnit(line: QuoteLine, payout: PayoutMode, unit: number): 
 }
 
 export function roundLineTotal(line: QuoteLine, payout: PayoutMode, direction: "down" | "up"): QuoteLine {
+  const unitOffer = lineUnit(line, payout);
+  if (unitOffer < 1) return line;
   const total = lineTotal(line, payout);
   const rounded = direction === "down" ? Math.floor(total) : Math.ceil(total);
+  if (rounded <= 0) return line;
   const unit = line.qty > 0 ? rounded / line.qty : rounded;
+  if (unit <= 0) return line;
   return setLineUnit(line, payout, unit);
 }
 

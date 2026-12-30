@@ -136,6 +136,19 @@ export function InventoryPanel({ quoteFilter }: { quoteFilter?: string }) {
         ))}
       </div>
       <div className="chip-row" style={{ marginTop: 8 }}>
+        <button className="btn secondary" disabled={!selected.length} onClick={() => {
+          const chosen = visible.filter((item) => selected.includes(item.id));
+          const count = chosen.reduce((sum, item) => sum + Math.max(1, item.qty), 0);
+          if (!count) return;
+          if (count > 120) {
+            window.alert(`This selection needs ${count} labels. Print at most 120 labels at a time.`);
+            return;
+          }
+          if (!window.confirm(`Print ${count} label${count === 1 ? "" : "s"} for ${chosen.length} selected row${chosen.length === 1 ? "" : "s"}?`)) return;
+          openDymoPdf({ ids: chosen.map((item) => item.id) });
+        }}>Print labels{selected.length ? ` (${visible.filter((item) => selected.includes(item.id)).reduce((sum, item) => sum + Math.max(1, item.qty), 0)})` : ""}</button>
+      </div>
+      <div className="chip-row" style={{ marginTop: 8 }}>
         {[["in_stock", "In Stock"], ["tcgplayer", "Listed / TCGplayer"], ["pulled", "Pulled for TCGplayer (Carson)"], ["sold", "Sold"]].map(([value, label]) => (
           <button key={value} className={`chip ${status === value ? "active" : ""}`} onClick={() => setStatus(value)}>{label}</button>
         ))}
@@ -162,7 +175,17 @@ export function InventoryPanel({ quoteFilter }: { quoteFilter?: string }) {
         <table>
           <thead>
             <tr>
-              <th></th>
+              <th>
+                <input
+                  type="checkbox"
+                  aria-label="Select all visible rows"
+                  checked={visible.length > 0 && visible.every((item) => selected.includes(item.id))}
+                  onChange={(event) => {
+                    const ids = visible.map((item) => item.id);
+                    setSelected((current) => event.target.checked ? [...new Set([...current, ...ids])] : current.filter((id) => !ids.includes(id)));
+                  }}
+                />
+              </th>
               <th></th>
               <th>Card</th>
               <th>Source</th>

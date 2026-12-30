@@ -47,7 +47,11 @@ async function pdfFor(request: Request, body?: { ids?: string[]; buyId?: string;
   if (identity instanceof Response) return identity;
   const items = await loadItems(new URL(request.url), body);
   if (!items.length) return Response.json({ error: "No stock items found for these labels." }, { status: 404 });
-  return dymoPdfResponse(await buildDymoPdf(labelsFromStock(items)));
+  const labels = labelsFromStock(items);
+  if (labels.length > 120) {
+    return Response.json({ error: "Print at most 120 labels in one batch." }, { status: 400 });
+  }
+  return dymoPdfResponse(await buildDymoPdf(labels));
 }
 
 export async function GET(request: Request) {

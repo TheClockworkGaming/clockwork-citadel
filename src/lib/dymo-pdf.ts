@@ -19,10 +19,6 @@ function truncate(text: string, max: number): string {
   return value.length <= max ? value : `${value.slice(0, Math.max(0, max - 1))}…`;
 }
 
-function money(value: number): string {
-  return `$${Number(value || 0).toFixed(2)}`;
-}
-
 export async function buildDymoPdf(labels: DymoLabelInput[]): Promise<Uint8Array> {
   if (!labels.length) throw new Error("No labels to print.");
   const pdf = await PDFDocument.create();
@@ -32,17 +28,17 @@ export async function buildDymoPdf(labels: DymoLabelInput[]): Promise<Uint8Array
   for (const label of labels) {
     const page = pdf.addPage([DYMO_PAGE_WIDTH, DYMO_PAGE_HEIGHT]);
     page.drawRectangle({ x: 0, y: 0, width: DYMO_PAGE_WIDTH, height: DYMO_PAGE_HEIGHT, color: rgb(1, 1, 1) });
-    page.drawText(truncate(label.name || "Card", 28), {
+    page.drawText(truncate(label.name || "Card", 32), {
       x: 4,
       y: 61,
-      size: 7,
+      size: 8,
       font: bold,
       color: rgb(0, 0, 0),
     });
-    page.drawText(truncate(`${label.setName} #${label.number} · ${label.finish} · ${label.condition}`, 36), {
+    page.drawText(truncate(`${label.setName} #${label.number}`, 38), {
       x: 4,
       y: 52,
-      size: 6,
+      size: 7,
       font,
       color: rgb(0, 0, 0),
     });
@@ -70,9 +66,9 @@ export async function buildDymoPdf(labels: DymoLabelInput[]): Promise<Uint8Array
       font,
       color: rgb(0, 0, 0),
     });
-    const price = money(label.price);
-    page.drawText(price, {
-      x: DYMO_PAGE_WIDTH - 4 - bold.widthOfTextAtSize(price, 8),
+    const condition = truncate(`${label.finish} · ${label.condition}`, 16);
+    page.drawText(condition, {
+      x: DYMO_PAGE_WIDTH - 4 - bold.widthOfTextAtSize(condition, 8),
       y: 11,
       size: 8,
       font: bold,

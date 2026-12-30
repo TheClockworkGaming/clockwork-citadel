@@ -6,6 +6,7 @@ import {
   type QuoteStatus,
 } from "./quote-lifecycle";
 import { getBuy } from "./store";
+import type { RoundSnapshot } from "./quote-round-all";
 import type { PayoutMode, QuoteLine } from "./types";
 
 export type SavedQuote = {
@@ -20,6 +21,7 @@ export type SavedQuote = {
   staffNotes: string;
   payoutMode: PayoutMode;
   lines: QuoteLine[];
+  rounding?: { snapshot: RoundSnapshot; lines: QuoteLine[] } | null;
 };
 
 type QuoteRow = {
@@ -33,12 +35,16 @@ type QuoteRow = {
   customer_phone: string;
   staff_notes: string;
   payout_mode: PayoutMode;
-  payload: { lines: QuoteLine[] } | string;
+  payload: { lines: QuoteLine[]; rounding?: { snapshot: RoundSnapshot; lines: QuoteLine[] } | null } | string;
 };
 
+function parsePayload(payload: QuoteRow["payload"]): { lines: QuoteLine[]; rounding?: SavedQuote["rounding"] } {
+  const parsed = typeof payload === "string" ? (JSON.parse(payload) as { lines: QuoteLine[]; rounding?: SavedQuote["rounding"] }) : payload;
+  return { lines: parsed.lines ?? [], rounding: parsed.rounding ?? null };
+}
+
 function parseLines(payload: QuoteRow["payload"]): QuoteLine[] {
-  const parsed = typeof payload === "string" ? (JSON.parse(payload) as { lines: QuoteLine[] }) : payload;
-  return parsed.lines ?? [];
+  return parsePayload(payload).lines;
 }
 
 function toQuote(row: QuoteRow): SavedQuote {
@@ -54,6 +60,7 @@ function toQuote(row: QuoteRow): SavedQuote {
     staffNotes: row.staff_notes,
     payoutMode: row.payout_mode,
     lines: parseLines(row.payload),
+    rounding: parsePayload(row.payload).rounding ?? null,
   };
 }
 
@@ -133,6 +140,7 @@ export async function saveQuote(input: {
   staffNotes: string;
   payoutMode: PayoutMode;
   lines: QuoteLine[];
+  rounding?: SavedQuote["rounding"];
 }): Promise<SavedQuote> {
   if (input.id) {
     const existing = await getQuote(input.id);
@@ -153,7 +161,7 @@ export async function saveQuote(input: {
         input.customerPhone.slice(0, 40),
         input.staffNotes.slice(0, 500),
         input.payoutMode,
-        JSON.stringify({ lines }),
+        JSON.stringify({ lines, rounding: input.rounding ?? null }),
       ],
     );
     const saved = await getQuote(input.id);
@@ -181,7 +189,7 @@ export async function saveQuote(input: {
       input.customerPhone.slice(0, 40),
       input.staffNotes.slice(0, 500),
       input.payoutMode,
-      JSON.stringify({ lines: input.lines }),
+      JSON.stringify({ lines: input.lines, rounding: input.rounding ?? null }),
     ],
   );
   const saved = await getQuote(id);

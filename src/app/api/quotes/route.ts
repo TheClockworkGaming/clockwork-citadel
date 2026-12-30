@@ -28,6 +28,7 @@ export async function POST(request: Request) {
     payoutMode?: PayoutMode;
     status?: QuoteStatus;
     lines?: QuoteLine[];
+    rounding?: { snapshot: Record<string, { cashEach: number; creditEach: number; priceEdited: boolean }>; lines: QuoteLine[] } | null;
   } | null;
   if (!body || !Array.isArray(body.lines)) {
     return Response.json({ error: "Quote is incomplete." }, { status: 400 });
@@ -41,6 +42,7 @@ export async function POST(request: Request) {
     staffNotes: String(body.staffNotes ?? ""),
     payoutMode: body.payoutMode === "credit" ? "credit" : "cash",
     lines: body.lines.slice(0, 80),
+    rounding: body.rounding ?? null,
   });
   return Response.json({ quote }, { headers: { "cache-control": "private, no-store" } });
 }

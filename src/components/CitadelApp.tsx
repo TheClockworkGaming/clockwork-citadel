@@ -25,7 +25,7 @@ import { InventoryPanel } from "@/components/InventoryPanel";
 import { ReceivingPanel } from "@/components/ReceivingPanel";
 import { DashboardPanel } from "@/components/DashboardPanel";
 import { SettingsPanel } from "@/components/SettingsPanel";
-import { BUILD_BADGE } from "@/lib/build";
+import { BUILD_VERSION } from "@/lib/build";
 import { openDymoPdf } from "@/lib/print";
 import { formatSyncBadge } from "@/lib/sync-badge";
 import { remainingQuoteLines, selectedQuoteLines } from "@/lib/quote-lifecycle";
@@ -801,7 +801,7 @@ export function CitadelApp() {
           <div className="brand-mark">
             <strong>THE CLOCKWORK</strong>
             <span>CITADEL</span>
-            <em className="build-badge">{BUILD_BADGE}</em>
+            <em className="build-badge">{BUILD_VERSION}</em>
           </div>
         </div>
         <nav className="top-nav" aria-label="Citadel sections">

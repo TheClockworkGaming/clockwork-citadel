@@ -42,6 +42,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     staffNotes: quote.staffNotes,
     payoutMode: quote.payoutMode,
     lines: quote.lines,
+    rounding: quote.rounding ?? null,
   });
   return Response.json({ quote: saved }, { headers: { "cache-control": "private, no-store" } });
 }

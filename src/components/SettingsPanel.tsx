@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { BUILD_TITLE, BUILD_VERSION } from "@/lib/build";
 import { SINGLES_SCALE } from "@/lib/buy-scale";
 
 type Section = "general" | "pricing" | "shopify" | "budget" | "team" | "backups" | "audit";
@@ -60,7 +61,7 @@ export function SettingsPanel({
           <button key={id} className={`chip ${section === id ? "active" : ""}`} onClick={() => { setSection(id); if (id === "audit") loadAudit(); }}>{label}</button>
         ))}
       </div>
-      {section === "general" ? <p className="muted">Clockwork Gaming · 357 Canton Road, Cumming, GA 30040. English-only catalog across all 5 games.</p> : null}
+      {section === "general" ? <p className="muted">Clockwork Gaming · 357 Canton Road, Cumming, GA 30040. English-only catalog across all 5 games. Build {BUILD_VERSION} · {BUILD_TITLE}.</p> : null}
       {section === "pricing" ? (
         <div>
           {SINGLES_SCALE.map((band) => (

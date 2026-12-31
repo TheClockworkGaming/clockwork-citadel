@@ -378,7 +378,7 @@ export async function shopifyGraphql(query: string, variables: Record<string, un
     signal: AbortSignal.timeout(SHOPIFY_GRAPHQL_TIMEOUT_MS),
   });
   const json = (await response.json().catch(() => null)) as {
-    errors?: Array<{ message?: string; extensions?: { code?: string } }>;
+    errors?: Array<{ message?: string; path?: Array<string | number>; extensions?: { code?: string } }>;
     data?: unknown;
     extensions?: { cost?: { throttleStatus?: { currentlyAvailable?: number; restoreRate?: number; maximumAvailable?: number } } };
   } | null;
@@ -399,7 +399,10 @@ export async function shopifyGraphql(query: string, variables: Record<string, un
     throw new Error(`Shopify GraphQL failed (${response.status})`);
   }
   if (json?.errors?.length) {
-    throw new Error(json.errors.map((error) => error.message ?? "GraphQL error").join("; "));
+    throw new Error(json.errors.map((error) => {
+      const path = error.path?.length ? ` (${error.path.join(".")})` : "";
+      return `${error.message ?? "GraphQL error"}${path}`;
+    }).join("; "));
   }
   return json;
 }

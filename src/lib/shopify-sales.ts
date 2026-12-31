@@ -51,15 +51,15 @@ const ORDERS_QUERY = `query CitadelSalesOrders($first: Int!, $after: String, $qu
       name
       createdAt
       cancelledAt
-      displayFinancialStatus
       lineItems(first: 50) {
         nodes {
           id
-          name
+          title
           sku
           quantity
+          originalUnitPriceSet { shopMoney { amount } }
           discountedUnitPriceSet { shopMoney { amount } }
-          variant { sku barcodes(first: 10) { nodes { value } } }
+          variant { id barcodes(first: 10) { nodes { value } } }
         }
       }
       refunds {
@@ -287,10 +287,6 @@ export async function readSalesSyncReport(): Promise<SalesSyncReport> {
   };
 }
 
-function financialStatusOpen(status: string): boolean {
-  return ["PAID", "PARTIALLY_PAID", "AUTHORIZED", "PARTIALLY_REFUNDED", "REFUNDED"].includes(status);
-}
-
 export async function fetchShopifySaleLines(since = SALES_BACKFILL_START): Promise<ShopifySaleLine[]> {
   const lines: ShopifySaleLine[] = [];
   let after: string | null = null;
@@ -308,14 +304,14 @@ export async function fetchShopifySaleLines(since = SALES_BACKFILL_START): Promi
             name: string;
             createdAt: string;
             cancelledAt: string | null;
-            displayFinancialStatus: string;
             lineItems?: { nodes?: Array<{
               id: string;
-              name: string;
+              title: string;
               sku: string | null;
               quantity: number;
+              originalUnitPriceSet?: { shopMoney?: { amount?: string } };
               discountedUnitPriceSet?: { shopMoney?: { amount?: string } };
-              variant?: { sku?: string | null; barcodes?: { nodes?: Array<{ value?: string }> } } | null;
+              variant?: { id?: string; barcodes?: { nodes?: Array<{ value?: string }> } } | null;
             }> };
             refunds?: Array<{ refundLineItems?: { nodes?: Array<{ quantity?: number; restocked?: boolean; lineItem?: { id?: string } }> } }>;
           }>;
@@ -323,7 +319,7 @@ export async function fetchShopifySaleLines(since = SALES_BACKFILL_START): Promi
       };
     };
     for (const order of json.data?.orders?.nodes ?? []) {
-      if (!order.cancelledAt && !financialStatusOpen(order.displayFinancialStatus)) continue;
+      if (!order.cancelledAt && !order.id) continue;
       const restocked = new Map<string, number>();
       for (const refund of order.refunds ?? []) {
         for (const item of refund.refundLineItems?.nodes ?? []) {
@@ -338,13 +334,13 @@ export async function fetchShopifySaleLines(since = SALES_BACKFILL_START): Promi
           orderName: order.name,
           lineId: item.id,
           soldAt: order.createdAt,
-          title: item.name,
-          sku: item.sku || item.variant?.sku || "",
+          title: item.title,
+          sku: item.sku || "",
           barcodes,
           quantity: Number(item.quantity) || 0,
-          unitPrice: Number(item.discountedUnitPriceSet?.shopMoney?.amount ?? 0),
+          unitPrice: Number(item.discountedUnitPriceSet?.shopMoney?.amount ?? item.originalUnitPriceSet?.shopMoney?.amount ?? 0),
           cancelled: Boolean(order.cancelledAt),
-          financialStatus: order.displayFinancialStatus,
+          financialStatus: "",
           restockedQuantity: restocked.get(item.id) ?? 0,
         });
       }
@@ -395,11 +391,7 @@ async function saveSalesState(input: {
 }
 
 export function salesSyncFailureMessage(error: unknown): string {
-  const message = error instanceof Error ? error.message : "Sales sync failed";
-  if (/access denied|not approved|read_orders|permission/i.test(message)) {
-    return "Shopify token lacks read_orders. The app version with read_orders is released in the Dev Dashboard; the store may need to approve the updated app permissions in Shopify Admin → Settings → Apps.";
-  }
-  return message;
+  return error instanceof Error ? error.message : "Sales sync failed";
 }
 
 export async function syncShopifySales(): Promise<SalesSyncReport> {

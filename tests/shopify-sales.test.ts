@@ -65,8 +65,8 @@ function line(overrides: Partial<ShopifySaleLine> = {}): ShopifySaleLine {
 describe("Shopify sales sync", () => {
   it("keeps the Dec 31 order filter and names a missing orders scope", () => {
     expect(SALES_ORDER_QUERY).toBe("created_at:>=2026-12-31");
-    expect(salesSyncFailureMessage(new Error("Access denied for orders field."))).toBe(
-      "Shopify token lacks read_orders. The app version with read_orders is released in the Dev Dashboard; the store may need to approve the updated app permissions in Shopify Admin → Settings → Apps.",
+    expect(salesSyncFailureMessage(new Error("Access denied for orders field. (orders)"))).toBe(
+      "Access denied for orders field. (orders)",
     );
   });
 

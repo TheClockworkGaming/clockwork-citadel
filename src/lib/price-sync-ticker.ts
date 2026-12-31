@@ -14,7 +14,10 @@ function tick(): void {
   if (!tickerState.citadelPriceSyncTickRunning) {
     tickerState.citadelPriceSyncTickRunning = true;
     void import("./price-sync-scheduler")
-      .then((mod) => mod.maybeRunDailyAutoSync())
+      .then(async (mod) => {
+        await mod.dailyAutoSyncStatus();
+        return mod.maybeRunDailyAutoSync();
+      })
       .catch(() => undefined)
       .finally(() => {
         tickerState.citadelPriceSyncTickRunning = false;

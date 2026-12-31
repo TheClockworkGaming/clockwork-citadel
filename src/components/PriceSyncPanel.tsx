@@ -125,7 +125,7 @@ export function PriceSyncPanel() {
         <div>
           <h2 style={{ margin: 0 }}>Price Sync</h2>
           <p className="muted" style={{ margin: "6px 0 0" }}>
-            {auto?.label ?? "Auto-Sync: Daily 8:00 AM ET (Built-in)"} · {status.trackedCount} tracked Shopify singles
+            {auto?.label ?? "Auto-Sync: Daily 8:00 AM ET (Built-in)"} · {status.trackedCount} Shopify printings
           </p>
         </div>
         <span className={`badge ${badge}`}>{latest ? latest.status : "not run"}</span>
@@ -140,7 +140,7 @@ export function PriceSyncPanel() {
       </p>
       <div className="price-sync-counts">
         <span>Checked {latest?.checkedCount ?? 0}</span>
-        <span>Updated {latest ? Math.max(latest.updatedCount, latest.changes.length) : 0}</span>
+        <span>Updated {latest?.updatedCount ?? 0}</span>
         <span>Unchanged {latest?.unchangedCount ?? 0}</span>
         <span>Skipped {latest?.skippedOutOfStockCount ?? 0}</span>
         <span>Errors {latest?.errorCount ?? 0}</span>
@@ -153,7 +153,7 @@ export function PriceSyncPanel() {
         <strong>Scan barcodes</strong>
         <p className="muted">
           {status.scanSync
-            ? `${status.scanSync.items.filter((item) => item.shopifyUpdated).length} of ${status.scanSync.items.length} Shopify barcodes match the numeric code.`
+            ? `${status.scanSync.items.filter((item) => item.shopifyUpdated).length} of ${status.scanSync.items.length} stock rows have a matching Shopify barcode.`
             : "Scan barcode migration has not run yet."}
         </p>
         {(status.scanSync?.items ?? []).map((item) => (
@@ -186,9 +186,9 @@ export function PriceSyncPanel() {
               {entry.title}: {entry.message}
             </p>
           ))}
-          {(status.history ?? []).slice(1).map((run) => (
+          {(status.history ?? []).map((run) => (
             <p className="muted" key={run.id}>
-              {formatEt(run.finishedAt ?? run.startedAt)} ET · {triggerLabel(run.trigger)} · {run.status} · checked {run.checkedCount} · updated {Math.max(run.updatedCount, run.changes.length)}
+              {formatEt(run.finishedAt ?? run.startedAt)} ET · {triggerLabel(run.trigger)} · {run.status} · checked {run.checkedCount} · updated {run.updatedCount} · unchanged {run.unchangedCount} · skipped {run.skippedOutOfStockCount} · errors {run.errorCount}
             </p>
           ))}
         </div>

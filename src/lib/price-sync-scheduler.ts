@@ -202,6 +202,7 @@ export async function dailyAutoSyncStatus(now = new Date()): Promise<{
   skipReason: string | null;
 }> {
   const todayEt = etDateKey(now);
+  await expireStaleLock(todayEt).catch(() => undefined);
   const lock = await readLock(todayEt).catch(() => null);
   const latest = (await listPriceSyncRuns(1).catch(() => []))[0];
   const laterSuccess = Boolean(

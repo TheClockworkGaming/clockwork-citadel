@@ -4,6 +4,7 @@ import {
   runPriceSync,
   scheduledRepriceDue,
   trackedSinglesFromBuys,
+  normalizeRunCounts,
   trackedSinglesFromStock,
   usableMarketPrice,
   type LiveVariantState,
@@ -203,5 +204,30 @@ describe("Shopify price sync", () => {
     ]);
     expect(tracked).toHaveLength(1);
     expect(tracked[0]?.tcgplayerId).toBe("552333");
+  });
+
+  it("makes checked equal updated, unchanged, skipped, and errors", () => {
+    const run = normalizeRunCounts({
+      id: "reprice-1",
+      startedAt: "2026-12-30T22:52:00.000Z",
+      finishedAt: "2026-12-30T22:52:00.000Z",
+      trigger: "manual",
+      status: "ok",
+      checkedCount: 10,
+      updatedCount: 0,
+      unchangedCount: 9,
+      skippedOutOfStockCount: 0,
+      errorCount: 0,
+      changes: Array.from({ length: 8 }, (_, index) => ({
+        title: `Card ${index}`,
+        productId: "p",
+        variantId: "v",
+        oldPrice: 1,
+        newPrice: 2,
+      })),
+      errors: [],
+    });
+    expect(run.updatedCount).toBe(8);
+    expect(run.checkedCount).toBe(run.updatedCount + run.unchangedCount + run.skippedOutOfStockCount + run.errorCount);
   });
 });

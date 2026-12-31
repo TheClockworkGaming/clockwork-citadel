@@ -95,7 +95,7 @@ function parseJson<T>(value: T | string): T {
 }
 
 function toRun(row: RunRow): PriceSyncRun {
-  return {
+  return normalizeRunCounts({
     id: row.id,
     startedAt: new Date(row.started_at).toISOString(),
     finishedAt: row.finished_at ? new Date(row.finished_at).toISOString() : null,
@@ -108,6 +108,25 @@ function toRun(row: RunRow): PriceSyncRun {
     errorCount: Number(row.error_count),
     changes: parseJson(row.changes) ?? [],
     errors: parseJson(row.errors) ?? [],
+  });
+}
+
+export function normalizeRunCounts(run: PriceSyncRun): PriceSyncRun {
+  const changes = Array.isArray(run.changes) ? run.changes : [];
+  const errors = Array.isArray(run.errors) ? run.errors : [];
+  const updatedCount = Math.max(run.updatedCount, changes.length);
+  const errorCount = Math.max(run.errorCount, errors.length);
+  const accounted = updatedCount + run.unchangedCount + run.skippedOutOfStockCount + errorCount;
+  const missing = Math.max(0, run.checkedCount - accounted);
+  return {
+    ...run,
+    changes,
+    errors: missing
+      ? [...errors, { title: "Price sync", message: `${missing} checked item${missing === 1 ? "" : "s"} had no Shopify variant to reprice.` }]
+      : errors,
+    updatedCount,
+    errorCount: errorCount + missing,
+    checkedCount: Math.max(run.checkedCount, accounted + missing),
   };
 }
 
@@ -418,6 +437,8 @@ export async function runPriceSync(trigger: PriceSyncTrigger, deps: RepriceDeps 
       const state = live[index];
       run.checkedCount += 1;
       if (!state || state.status === "ARCHIVED") {
+        run.errorCount += 1;
+        run.errors.push({ title: item.title, message: "Shopify variant was missing or archived. Price was left unchanged." });
         return;
       }
       if (state.inventoryQuantity === null || state.inventoryQuantity <= 0) {

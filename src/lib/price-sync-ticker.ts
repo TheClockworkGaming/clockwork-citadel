@@ -11,6 +11,7 @@ const tickerState = globalThis as unknown as {
   citadelUnlistSweepRunning?: boolean;
   citadelScanSyncRunning?: boolean;
   citadelPublishSweepRunning?: boolean;
+  citadelSalesSyncRunning?: boolean;
 };
 
 function tick(): void {
@@ -52,6 +53,19 @@ function scanTick(): void {
     });
 }
 
+function salesTick(): void {
+  if (tickerState.citadelSalesSyncRunning) return;
+  tickerState.citadelSalesSyncRunning = true;
+  void import("./shopify-sales")
+    .then((mod) => mod.syncShopifySales())
+    .catch((error: unknown) => {
+      console.error("sales-sync: poll failed", error instanceof Error ? error.message : error);
+    })
+    .finally(() => {
+      tickerState.citadelSalesSyncRunning = false;
+    });
+}
+
 function publishTick(): void {
   if (tickerState.citadelPublishSweepRunning) return;
   tickerState.citadelPublishSweepRunning = true;
@@ -69,6 +83,7 @@ export function startPriceSyncTicker(): void {
   tickerState.citadelPriceSyncTicker = setInterval(() => {
     tick();
     scanTick();
+    salesTick();
   }, TICK_MS);
   tickerState.citadelPublishTicker = setInterval(publishTick, PUBLISH_TICK_MS);
   tickerState.citadelPriceChunkTicker = setInterval(() => {
@@ -85,5 +100,6 @@ export function startPriceSyncTicker(): void {
   }, PRICE_CHUNK_MS);
   tick();
   scanTick();
+  salesTick();
   publishTick();
 }

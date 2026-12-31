@@ -30,6 +30,8 @@ type StockItem = {
   costPaid: number;
   currentMarket: number;
   intakeAt: string;
+  soldPrice?: number | null;
+  saleOrderName?: string | null;
   sourceQuoteNumber: string | null;
   sourceType: string;
   payoutType: PayoutMode;
@@ -243,7 +245,7 @@ export function InventoryPanel({ quoteFilter }: { quoteFilter?: string }) {
                   <td>{item.payoutType === "credit" ? "Credit" : "Cash"}</td>
                   <td className="money">{buyPct}%</td>
                   <td>{new Date(item.boughtAt || item.intakeAt).toLocaleDateString()}</td>
-                  <td>{item.status.replace("_", " ")}</td>
+                  <td>{item.status.replace("_", " ")}{item.status === "sold" && item.soldPrice != null ? ` · ${formatMoney(item.soldPrice)}` : ""}{item.saleOrderName ? ` · ${item.saleOrderName}` : ""}</td>
                   <td onClick={(event) => event.stopPropagation()}>
                     <button className="icon-btn" aria-label={`Remove ${item.name}`} onClick={() => remove(item.id)}>✕</button>
                   </td>

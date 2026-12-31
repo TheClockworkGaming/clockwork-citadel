@@ -28,6 +28,7 @@ export type StockItem = {
   intakeAt: string;
   soldAt: string | null;
   soldPrice: number | null;
+  saleOrderName?: string | null;
   sourceBuyId: string | null;
   sourceQuoteNumber: string | null;
   sourceType: StockSourceType;
@@ -65,6 +66,7 @@ type StockRow = {
   intake_at: string | Date;
   sold_at: string | Date | null;
   sold_price: string | number | null;
+  sale_order_name?: string | null;
   source_buy_id: string | null;
   source_quote_number: string | null;
   source_type: string | null;
@@ -108,6 +110,7 @@ function toItem(row: StockRow): StockItem {
     intakeAt: new Date(row.intake_at).toISOString(),
     soldAt: row.sold_at ? new Date(row.sold_at).toISOString() : null,
     soldPrice: row.sold_price == null ? null : Number(row.sold_price),
+    saleOrderName: row.sale_order_name ?? null,
     sourceBuyId: row.source_buy_id,
     sourceQuoteNumber: row.source_quote_number,
     sourceType: asSourceType(row.source_type),

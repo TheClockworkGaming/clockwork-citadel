@@ -40,6 +40,11 @@ type PriceSyncStatus = {
   trackedCount: number;
   scheduleNote: string;
   scheduleDue: boolean;
+  salesSync?: {
+    lastOrderName: string | null;
+    lastSyncedAt: string | null;
+    unmatched: Array<{ orderName: string; title: string; note: string }>;
+  } | null;
   autoSync?: {
     label: string;
     todayEt: string;
@@ -133,6 +138,13 @@ export function PriceSyncPanel() {
       <p className="muted">
         Today {auto?.todayEt ?? ""} · {auto?.running ? "Auto-sync running" : auto?.ranToday ? "Today's auto-sync has run" : "Today's auto-sync has not run yet"}
         {auto?.skipReason && latest?.status !== "ok" ? ` · ${auto.skipReason}` : ""}
+      </p>
+      <p className="muted">
+        Sales sync · last order {status.salesSync?.lastOrderName ?? "none"}
+        {status.salesSync?.lastSyncedAt ? ` · ${formatEt(status.salesSync.lastSyncedAt)} ET` : ""}
+        {(status.salesSync?.unmatched ?? []).length
+          ? ` · unmatched: ${(status.salesSync?.unmatched ?? []).map((line) => `${line.orderName} ${line.title} (${line.note})`).join("; ")}`
+          : " · no unmatched lines"}
       </p>
       <p className="muted">
         Last sync {latest ? `${formatEt(latest.finishedAt ?? latest.startedAt)} ET` : "Never"}

@@ -26,6 +26,7 @@ export type ShopifyLineInput = {
   existing?: ShopifyIds;
   lookup?: ShopifyIds;
   scanBarcodes?: string[];
+  addedQuantity?: number;
   onProgress?: (ids: ShopifyIds) => Promise<void> | void;
 };
 
@@ -420,7 +421,17 @@ async function loadProduct(productId: string): Promise<ShopifyIds & { mediaCount
   };
 }
 
-export async function setShopifyAvailable(inventoryItemId: string, quantity: number, locationId = SHOPIFY_LOCATION_ID): Promise<void> {
+export async function setShopifyAvailable(
+  inventoryItemId: string,
+  quantity: number,
+  locationId = SHOPIFY_LOCATION_ID,
+  options?: { allowIncrease?: boolean },
+): Promise<void> {
+  const current = await readShopifyAvailable(inventoryItemId, locationId).catch(() => null);
+  if (!options?.allowIncrease && current != null && quantity > current) {
+    console.error(`shopify: refused to raise ${inventoryItemId} from ${current} to ${quantity}`);
+    return;
+  }
   const activated = (await shopifyGraphql(INVENTORY_ACTIVATE_MUTATION, {
     inventoryItemId,
     locationId,
@@ -727,7 +738,12 @@ export async function publishLineToShopify(line: ShopifyLineInput): Promise<{
       if (!inventoryItemId) {
         throw new Error("Shopify variant update did not return an inventory item.");
       }
-      await setShopifyAvailable(inventoryItemId, line.quantity);
+      const current = await readShopifyAvailable(inventoryItemId);
+      const added = Math.max(0, line.addedQuantity ?? 0);
+      const target = current == null ? line.quantity : Math.min(line.quantity, current + added);
+      if (current == null || target !== current) {
+        await setShopifyAvailable(inventoryItemId, target, SHOPIFY_LOCATION_ID, { allowIncrease: target > (current ?? 0) });
+      }
       const status = (await shopifyGraphql(PRODUCT_STATUS_MUTATION, {
         product: { id: productId, status: "ACTIVE" },
       })) as { data?: { productUpdate?: { userErrors?: Array<{ message?: string }> } } };
@@ -736,7 +752,9 @@ export async function publishLineToShopify(line: ShopifyLineInput): Promise<{
       }
     } else if (inventoryItemId) {
       const available = await readShopifyAvailable(inventoryItemId);
-      if (available !== line.quantity) await setShopifyAvailable(inventoryItemId, line.quantity);
+      if (available == null || available < line.quantity) {
+        await setShopifyAvailable(inventoryItemId, line.quantity, SHOPIFY_LOCATION_ID, { allowIncrease: true });
+      }
     }
 
     const published = (await shopifyGraphql(PUBLISH_POS_MUTATION, {

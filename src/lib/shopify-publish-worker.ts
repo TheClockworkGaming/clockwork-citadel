@@ -133,6 +133,7 @@ async function processJob(job: PublishJob, lookup?: { productId?: string; varian
       retailPrice: line.market,
       cost: lineCost(buy, line),
       quantity: remaining,
+      addedQuantity: job.stage === "published" ? 0 : line.qty,
       distributor: buy.payoutMode === "credit" ? "Trade-In" : "Buylist",
       scanBarcodes,
       existing: {

@@ -188,7 +188,7 @@ export function PriceSyncPanel() {
           ))}
           {(status.history ?? []).map((run) => (
             <p className="muted" key={run.id}>
-              {formatEt(run.finishedAt ?? run.startedAt)} ET · {triggerLabel(run.trigger)} · {run.status} · checked {run.checkedCount} · updated {run.updatedCount} · unchanged {run.unchangedCount} · skipped {run.skippedOutOfStockCount} · errors {run.errorCount}
+              {formatEt(run.finishedAt ?? run.startedAt)} ET · {triggerLabel(run.trigger)} · {run.status} · checked {run.checkedCount} · updated {run.updatedCount} · unchanged {run.unchangedCount} · skipped {run.skippedOutOfStockCount} · errors {run.errorCount}{run.errors[0] ? ` · ${run.errors[0].title}: ${run.errors[0].message}` : ""}
             </p>
           ))}
         </div>

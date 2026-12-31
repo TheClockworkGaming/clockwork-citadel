@@ -115,18 +115,30 @@ export function normalizeRunCounts(run: PriceSyncRun): PriceSyncRun {
   const changes = Array.isArray(run.changes) ? run.changes : [];
   const errors = Array.isArray(run.errors) ? run.errors : [];
   const updatedCount = Math.max(run.updatedCount, changes.length);
-  const errorCount = Math.max(run.errorCount, errors.length);
-  const accounted = updatedCount + run.unchangedCount + run.skippedOutOfStockCount + errorCount;
+  let unchangedCount = run.unchangedCount;
+  if (updatedCount > run.updatedCount) {
+    unchangedCount = Math.max(0, run.unchangedCount - (updatedCount - run.updatedCount));
+  }
+  const namedErrors = errors.map((error) => error);
+  const errorCount = Math.max(run.errorCount, namedErrors.length);
+  const accounted = updatedCount + unchangedCount + run.skippedOutOfStockCount + errorCount;
   const missing = Math.max(0, run.checkedCount - accounted);
+  const missingTitle = namedErrors.find((error) => error.title && error.title !== "Price sync")?.title;
   return {
     ...run,
     changes,
     errors: missing
-      ? [...errors, { title: "Price sync", message: `${missing} checked item${missing === 1 ? "" : "s"} had no Shopify variant to reprice.` }]
-      : errors,
+      ? [...namedErrors, {
+          title: "Price sync",
+          message: missingTitle
+            ? `${missingTitle} had no Shopify variant to reprice.`
+            : `${missing} checked item${missing === 1 ? "" : "s"} had no Shopify variant to reprice. The card name was not stored on that run.`,
+        }]
+      : namedErrors,
     updatedCount,
+    unchangedCount,
     errorCount: errorCount + missing,
-    checkedCount: Math.max(run.checkedCount, accounted + missing),
+    checkedCount: updatedCount + unchangedCount + run.skippedOutOfStockCount + errorCount + missing,
   };
 }
 
@@ -267,7 +279,15 @@ export async function listPriceSyncRuns(limit = 10): Promise<PriceSyncRun[]> {
      limit $1`,
     [limit],
   );
-  return rows.map(toRun);
+  const runs = rows.map(toRun);
+  const seen = new Set<string>();
+  return runs.filter((run) => {
+    const key = `${run.trigger}|${run.finishedAt ?? run.startedAt}`;
+    if (seen.has(run.id) || seen.has(key)) return false;
+    seen.add(run.id);
+    seen.add(key);
+    return true;
+  });
 }
 
 const VARIANT_NODES_QUERY = `query CitadelRepriceVariants($ids: [ID!]!) {

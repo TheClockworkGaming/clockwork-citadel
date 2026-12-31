@@ -21,7 +21,7 @@ describe("daily auto price sync", () => {
       autoSyncDecision({
         now: after,
         credentialsReady: true,
-        lock: { status: "running", startedAt: new Date(after.getTime() - 46 * 60 * 1000).toISOString() },
+        lock: { status: "running", startedAt: new Date(after.getTime() - 46 * 60 * 1000).toISOString(), heartbeatAt: new Date(after.getTime() - 46 * 60 * 1000).toISOString() },
       }).reason,
     ).toBe("due");
     expect(

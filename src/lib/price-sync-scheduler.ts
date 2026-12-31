@@ -14,6 +14,7 @@ import { shopifyMode } from "./shopify";
 
 export const AUTO_SYNC_LABEL = "Auto-Sync: Daily 8:00 AM ET (Built-in)";
 const STALE_RUNNING_MS = 45 * 60 * 1000;
+const STALE_HEARTBEAT_MS = 2 * 60 * 1000;
 const ADVISORY_LOCK_KEY = 8040800;
 
 export type AutoSyncDecision = {
@@ -28,6 +29,7 @@ type LockRow = {
   reason: string | null;
   started_at: string | Date;
   finished_at: string | Date | null;
+  heartbeat_at: string | Date | null;
 };
 
 export function etMinute(date: Date): number {
@@ -45,7 +47,7 @@ export function isAutoSyncWindow(now: Date): boolean {
 
 export function autoSyncDecision(input: {
   now: Date;
-  lock?: { status: string; startedAt?: string | Date | null } | null;
+  lock?: { status: string; startedAt?: string | Date | null; heartbeatAt?: string | Date | null } | null;
   runs?: PriceSyncRun[];
   dryRun?: boolean;
   credentialsReady?: boolean;
@@ -59,7 +61,10 @@ export function autoSyncDecision(input: {
   if (input.lock?.status === "completed" || ranToday) return { due: false, reason: "already_ran" };
   if (input.lock?.status === "running") {
     const started = input.lock.startedAt ? new Date(input.lock.startedAt).getTime() : Date.now();
-    if (Date.now() - started < STALE_RUNNING_MS) return { due: false, reason: "already_running" };
+    const beat = input.lock.heartbeatAt ? new Date(input.lock.heartbeatAt).getTime() : started;
+    if (Date.now() - started < STALE_RUNNING_MS && Date.now() - beat < STALE_HEARTBEAT_MS) {
+      return { due: false, reason: "already_running" };
+    }
   }
   if (input.dryRun) return { due: false, reason: "dry_run" };
   if (input.credentialsReady === false) return { due: false, reason: "waiting_for_credentials" };
@@ -69,8 +74,15 @@ export function autoSyncDecision(input: {
 async function expireStaleLock(dateEt: string): Promise<void> {
   const lock = await readLock(dateEt);
   if (!lock || lock.status !== "running") return;
-  if (Date.now() - new Date(lock.started_at).getTime() < STALE_RUNNING_MS) return;
-  const message = "Auto-sync lock expired before the run finished.";
+  const started = new Date(lock.started_at).getTime();
+  const beat = lock.heartbeat_at ? new Date(lock.heartbeat_at).getTime() : started;
+  const heartbeatStale = Date.now() - beat >= STALE_HEARTBEAT_MS;
+  const runStale = Date.now() - started >= STALE_RUNNING_MS;
+  if (!heartbeatStale && !runStale) return;
+  const message = heartbeatStale
+    ? "Auto-sync stopped updating its heartbeat before the run finished."
+    : "Auto-sync lock expired before the run finished.";
+  console.error(`price-sync: finalizing stale lock for ${dateEt}: ${message}`);
   await finishLock(dateEt, "failed", message);
   await savePriceSyncRun({
     id: `reprice-stale-${Date.now().toString(36)}`,
@@ -98,11 +110,13 @@ async function tryAcquireDailyLock(dateEt: string): Promise<boolean> {
   if (existing?.status === "completed") return false;
   if (existing?.status === "running") {
     const started = new Date(existing.started_at).getTime();
-    if (Date.now() - started < STALE_RUNNING_MS) return false;
+    const beat = existing.heartbeat_at ? new Date(existing.heartbeat_at).getTime() : started;
+    if (Date.now() - started < STALE_RUNNING_MS && Date.now() - beat < STALE_HEARTBEAT_MS) return false;
     const taken = await sql<{ sync_date_et: string }>(
       `update price_sync_daily_locks
        set status = 'running', trigger = 'auto', reason = null, started_at = now(), finished_at = null
-       where sync_date_et = $1 and status = 'running' and started_at < now() - interval '45 minutes'
+       where sync_date_et = $1 and status = 'running'
+         and (started_at < now() - interval '45 minutes' or coalesce(heartbeat_at, started_at) < now() - interval '2 minutes')
        returning sync_date_et`,
       [dateEt],
     );
@@ -144,7 +158,7 @@ export async function maybeRunDailyAutoSync(now = new Date()): Promise<{ ran: bo
   const credentialsReady = justTcgConfigured() && shopifyMode() === "live";
   const decision = autoSyncDecision({
     now,
-    lock: lock ? { status: lock.status, startedAt: lock.started_at } : null,
+    lock: lock ? { status: lock.status, startedAt: lock.started_at, heartbeatAt: lock.heartbeat_at } : null,
     runs,
     dryRun,
     credentialsReady,
@@ -167,7 +181,18 @@ export async function maybeRunDailyAutoSync(now = new Date()): Promise<{ ran: bo
     const acquired = await tryAcquireDailyLock(dateEt);
     if (!acquired) return { ran: false, reason: "already_running" };
     try {
-      const run = await runPriceSync("auto");
+      console.error(`price-sync: starting daily auto-sync for ${dateEt}`);
+      const heartbeat = setInterval(() => {
+        void sql("update price_sync_daily_locks set heartbeat_at = now() where sync_date_et = $1 and status = 'running'", [dateEt]).catch(() => undefined);
+      }, 15000);
+      await sql("update price_sync_daily_locks set heartbeat_at = now() where sync_date_et = $1", [dateEt]).catch(() => undefined);
+      let run: PriceSyncRun;
+      try {
+        run = await runPriceSync("auto");
+      } finally {
+        clearInterval(heartbeat);
+      }
+      console.error(`price-sync: daily auto-sync for ${dateEt} finished ${run.status}; checked ${run.checkedCount}, updated ${run.updatedCount}, errors ${run.errorCount}`);
       await finishLock(dateEt, run.status === "failed" ? "failed" : "completed", run.status === "ok" ? undefined : run.errors[0]?.message);
       return { ran: true, reason: "due", run };
     } catch (error) {
@@ -215,7 +240,10 @@ export async function dailyAutoSyncStatus(now = new Date()): Promise<{
     label: AUTO_SYNC_LABEL,
     todayEt,
     ranToday: lock?.status === "completed" || lock?.status === "skipped" || laterSuccess,
-    running: lock?.status === "running" && Date.now() - new Date(lock.started_at).getTime() < STALE_RUNNING_MS,
+    running:
+      lock?.status === "running" &&
+      Date.now() - new Date(lock.started_at).getTime() < STALE_RUNNING_MS &&
+      Date.now() - new Date(lock.heartbeat_at ?? lock.started_at).getTime() < STALE_HEARTBEAT_MS,
     skipReason: laterSuccess || latest?.status === "ok" ? null : lock?.reason ?? null,
   };
 }

@@ -228,6 +228,7 @@ describe("Shopify price sync", () => {
       errors: [],
     });
     expect(run.updatedCount).toBe(8);
+    expect(run.unchangedCount).toBe(1);
     expect(run.checkedCount).toBe(run.updatedCount + run.unchangedCount + run.skippedOutOfStockCount + run.errorCount);
   });
 });

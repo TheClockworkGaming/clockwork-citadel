@@ -823,7 +823,7 @@ export function CitadelApp() {
         <div className="top-status">
           <span title={syncDetail || syncLabel}>
             <i className={`status-dot ${syncLive ? "" : "off"}`} />
-            {syncLabel}
+            <span className="sync-label">{syncLabel}</span>
           </span>
           <span>
             <i className={`status-dot ${shopifyConnected ? "" : "off"}`} />

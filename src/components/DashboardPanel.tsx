@@ -82,14 +82,17 @@ function SalesChart({
   tip: ChartPoint | null;
   onTip: (point: ChartPoint | null) => void;
 }) {
-  const max = Math.max(1, ...points.flatMap((point) => [Math.abs(point.sales), Math.abs(point.profit)]));
+  const rawMax = Math.max(1, ...points.flatMap((point) => [Math.abs(point.sales), Math.abs(point.profit)]));
+  const step = rawMax <= 100 ? 25 : rawMax <= 300 ? 50 : rawMax <= 1000 ? 250 : 500;
+  const max = Math.ceil(rawMax / step) * step;
   const width = 720;
-  const height = 220;
-  const left = 52;
+  const height = 260;
+  const left = 58;
+  const rightPad = 16;
   const gap = 10;
-  const slot = Math.max(18, (width - left - 8) / Math.max(1, points.length));
+  const slot = Math.max(18, (width - left - rightPad) / Math.max(1, points.length));
   const bar = Math.max(6, (slot - gap) / 2);
-  const ticks = [0, 0.5, 1].map((part) => Math.round(max * part * 100) / 100);
+  const ticks = [0, step, step * 2, max].filter((value, index, all) => all.indexOf(value) === index && value <= max);
   return (
     <div className="sales-chart">
       <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Sales and profit chart">
@@ -98,7 +101,7 @@ function SalesChart({
           return (
             <g key={tick}>
               <line x1={left} x2={width - 4} y1={y} y2={y} stroke="rgba(195,154,80,0.28)" />
-              <text x={2} y={y + 4} fill="#e4ddd0" fontSize="11">${tick.toFixed(0)}</text>
+              <text x={2} y={y + 4} fill="#e4ddd0" fontSize="12">${tick}</text>
             </g>
           );
         })}
@@ -111,12 +114,13 @@ function SalesChart({
             <g key={point.key} onMouseEnter={() => onTip(point)} onClick={() => onTip(point)}>
               <rect x={x} y={height - 28 - salesHeight} width={bar} height={salesHeight} fill={marked ? "#e0c27a" : "#c39a50"} />
               <rect x={x + bar + 2} y={height - 28 - profitHeight} width={bar} height={profitHeight} fill="#78e4b0" />
-              {point.sales ? <text x={x} y={height - 32 - salesHeight} fill="#f2efe9" fontSize="11">{point.sales.toFixed(0)}</text> : null}
-              <text x={x} y={height - 8} fill="#e4ddd0" fontSize="11">{point.label}</text>
+              {point.sales ? <text x={x} y={height - 32 - salesHeight} fill="#f2efe9" fontSize="12">${point.sales.toFixed(point.sales % 1 ? 2 : 0)}</text> : null}
+              <text className={point.label.endsWith(":00") && Number(point.label.split(":")[0]) % 2 === 1 ? "hour-skip" : undefined} x={x} y={height - 8} fill="#e4ddd0" fontSize="12">{point.label}</text>
             </g>
           );
         })}
       </svg>
+      <p className="chart-legend"><span><i style={{ background: "#c39a50" }} />Sales</span><span><i style={{ background: "#78e4b0" }} />Profit</span></p>
       {tip ? <p className="muted">{tip.label} · {formatMoney(mode === "sales" ? tip.sales : tip.profit)} · {tip.cards} cards</p> : <p className="muted">Tap or hover a bar for exact dollars and cards.</p>}
     </div>
   );
@@ -287,8 +291,8 @@ export function DashboardPanel({ onOpenSold, onOpenStock }: { onOpenSold?: () =>
       ) : null}
       <div className="note-row">
         <p className="muted">
-          Singles only · Shopify sales updated {data.attention?.salesSyncedAt ? `${new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(data.attention.salesSyncedAt))} ET` : "not yet"}
-          {loadedAt ? ` · figures from ${new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }).format(new Date(loadedAt))} ET` : ""}
+          <span className="badge">Singles only</span>
+          {" "}Updated {(loadedAt || data.attention?.salesSyncedAt) ? new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }).format(new Date(loadedAt || data.attention?.salesSyncedAt || "")).replace(" ", "\u00a0") : "not yet"}\u00a0ET
         </p>
         <button className="btn secondary" onClick={() => load().catch((error: unknown) => setLoadError(error instanceof Error ? error.message : "Could not load the dashboard."))}>Refresh</button>
       </div>
@@ -326,7 +330,7 @@ export function DashboardPanel({ onOpenSold, onOpenStock }: { onOpenSold?: () =>
         </button>
         <p className="muted">
           {data.attention?.nextDueAt && data.attention.nextDueName
-            ? `Next card due ${new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric" }).format(new Date(data.attention.nextDueAt))} (${data.attention.nextDueName})`
+            ? <>Next card due {new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric" }).format(new Date(data.attention.nextDueAt))} (<span className="due-name">{data.attention.nextDueName}</span>)</>
             : data.attention?.overTwentyCount
               ? "No card over $20 is waiting on the 21-day rule."
               : "Nothing over $20 in stock yet"}
@@ -350,6 +354,18 @@ export function DashboardPanel({ onOpenSold, onOpenStock }: { onOpenSold?: () =>
         })}
         {Object.values(data.aging).some((value) => value === 0) ? <p className="muted">Older buckets: none yet</p> : null}
       </div>
+      <h3>Top Sales</h3>
+      {(data.topSales ?? []).length === 0 ? <p className="muted">No sales recorded yet.</p> : null}
+      {(data.topSales ?? []).map((sale) => (
+        <div className="card-row" key={`${sale.stockId}-${sale.salePrice}`}><span>{sale.name}</span><span className="money">{formatMoney(sale.salePrice)}</span></div>
+      ))}
+      <h3>Recent activity</h3>
+      {data.recent.map((item) => (
+        <div className="card-row" key={item.id}>
+          <span>{item.source}{item.customerName && item.customerName !== "null" && item.customerName !== item.source ? ` · ${item.customerName}` : ""} · {item.itemCount} {item.itemCount === 1 ? "item" : "items"} · {item.payoutType}</span>
+          <span className="money">{formatMoney(item.total)}</span>
+        </div>
+      ))}
       </aside>
       </div>
       {(["singles", "sealed", "accessories"] as const).map((key) => (
@@ -391,19 +407,6 @@ export function DashboardPanel({ onOpenSold, onOpenStock }: { onOpenSold?: () =>
       {(data.topMovers ?? []).map((item) => (
         <div className="card-row" key={item.id}><span>{item.name}</span><span className="money">{item.delta >= 0 ? "+" : ""}{formatMoney(item.delta)} ({item.pct}%)</span></div>
       ))}
-      <h3>Top Sales</h3>
-      {(data.topSales ?? []).length === 0 ? <p className="muted">No sales recorded yet.</p> : null}
-      {(data.topSales ?? []).map((sale) => (
-        <div className="card-row" key={`${sale.stockId}-${sale.salePrice}`}><span>{sale.name}</span><span className="money">{formatMoney(sale.salePrice)}</span></div>
-      ))}
-      <h3>Recent activity</h3>
-      {data.recent.map((item) => (
-        <div className="card-row" key={item.id}>
-          <span>{item.source}{item.customerName && item.customerName !== "null" && item.customerName !== item.source ? ` · ${item.customerName}` : ""} · {item.itemCount} {item.itemCount === 1 ? "item" : "items"} · {item.payoutType}</span>
-          <span className="money">{formatMoney(item.total)}</span>
-        </div>
-      ))}
-
       <section className="panel handoff-panel" id="tcg-pull-list">
         <div className="quote-head">
           <h3 style={{ margin: 0 }}>21+ Day Stale Singles → TCGplayer Handoff</h3>

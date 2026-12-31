@@ -66,6 +66,28 @@ export function autoSyncDecision(input: {
   return { due: true, reason: "due" };
 }
 
+async function expireStaleLock(dateEt: string): Promise<void> {
+  const lock = await readLock(dateEt);
+  if (!lock || lock.status !== "running") return;
+  if (Date.now() - new Date(lock.started_at).getTime() < STALE_RUNNING_MS) return;
+  const message = "Auto-sync lock expired before the run finished.";
+  await finishLock(dateEt, "failed", message);
+  await savePriceSyncRun({
+    id: `reprice-stale-${Date.now().toString(36)}`,
+    startedAt: new Date(lock.started_at).toISOString(),
+    finishedAt: new Date().toISOString(),
+    trigger: "auto",
+    status: "failed",
+    checkedCount: 0,
+    updatedCount: 0,
+    unchangedCount: 0,
+    skippedOutOfStockCount: 0,
+    errorCount: 1,
+    changes: [],
+    errors: [{ title: "Price sync", message }],
+  }).catch(() => undefined);
+}
+
 async function readLock(dateEt: string): Promise<LockRow | null> {
   const rows = await sql<LockRow>("select * from price_sync_daily_locks where sync_date_et = $1", [dateEt]);
   return rows[0] ?? null;
@@ -117,6 +139,7 @@ async function withPostgresAdvisoryLock<T>(fn: () => Promise<T>): Promise<T | nu
 
 export async function maybeRunDailyAutoSync(now = new Date()): Promise<{ ran: boolean; reason: string; run?: PriceSyncRun }> {
   const dateEt = etDateKey(now);
+  await expireStaleLock(dateEt);
   const [lock, runs, dryRun] = await Promise.all([readLock(dateEt), listPriceSyncRuns(20), getDryRun()]);
   const credentialsReady = justTcgConfigured() && shopifyMode() === "live";
   const decision = autoSyncDecision({
@@ -191,7 +214,7 @@ export async function dailyAutoSyncStatus(now = new Date()): Promise<{
     label: AUTO_SYNC_LABEL,
     todayEt,
     ranToday: lock?.status === "completed" || lock?.status === "skipped" || laterSuccess,
-    running: lock?.status === "running",
+    running: lock?.status === "running" && Date.now() - new Date(lock.started_at).getTime() < STALE_RUNNING_MS,
     skipReason: laterSuccess || latest?.status === "ok" ? null : lock?.reason ?? null,
   };
 }

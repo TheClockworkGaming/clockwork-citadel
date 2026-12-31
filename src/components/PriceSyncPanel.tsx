@@ -140,7 +140,7 @@ export function PriceSyncPanel() {
       </p>
       <div className="price-sync-counts">
         <span>Checked {latest?.checkedCount ?? 0}</span>
-        <span>Updated {latest?.updatedCount ?? 0}</span>
+        <span>Updated {latest ? Math.max(latest.updatedCount, latest.changes.length) : 0}</span>
         <span>Unchanged {latest?.unchangedCount ?? 0}</span>
         <span>Skipped {latest?.skippedOutOfStockCount ?? 0}</span>
         <span>Errors {latest?.errorCount ?? 0}</span>
@@ -188,7 +188,7 @@ export function PriceSyncPanel() {
           ))}
           {(status.history ?? []).slice(1).map((run) => (
             <p className="muted" key={run.id}>
-              {formatEt(run.finishedAt ?? run.startedAt)} ET · {triggerLabel(run.trigger)} · {run.status} · updated {run.updatedCount}
+              {formatEt(run.finishedAt ?? run.startedAt)} ET · {triggerLabel(run.trigger)} · {run.status} · checked {run.checkedCount} · updated {Math.max(run.updatedCount, run.changes.length)}
             </p>
           ))}
         </div>

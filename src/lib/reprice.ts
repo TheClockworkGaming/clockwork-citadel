@@ -2,8 +2,8 @@ import { roundMoney } from "./money";
 import { sql } from "./db";
 import { fetchFreshMarketPrices, type FreshPriceRequest } from "./justtcg";
 import { isShopifyTimeout, shopifyGraphql, shopifyMode, SHOPIFY_API_VERSION } from "./shopify";
-import { listStock, refreshStockMarket } from "./stock-store";
-import { listAllBuys } from "./store";
+import { tcgplayerIdFromStock } from "./catalog-ids";
+import { listStock, refreshStockMarket, type StockItem } from "./stock-store";
 import type { BuyRecord, Condition, GamePrefix } from "./types";
 
 export const REPRICE_SCHEDULE_NOTE = "Daily at 8:00 AM ET";
@@ -179,6 +179,31 @@ export function trackedSinglesFromBuys(buys: BuyRecord[]): TrackedSingle[] {
   return [...byVariant.values()];
 }
 
+export function trackedSinglesFromStock(items: StockItem[]): TrackedSingle[] {
+  const byVariant = new Map<string, TrackedSingle>();
+  for (const item of items) {
+    if (item.status !== "in_stock" || item.category !== "single") continue;
+    if (!item.shopifyProductId) continue;
+    const variantId = item.shopifyVariantId || item.shopifyProductId;
+    if (byVariant.has(variantId)) continue;
+    const tcgplayerId = tcgplayerIdFromStock(item);
+    byVariant.set(variantId, {
+      title: item.name,
+      productId: item.shopifyProductId,
+      variantId: item.shopifyVariantId ?? "",
+      variantKey: item.variantId ?? undefined,
+      prefix: item.prefix as GamePrefix,
+      name: item.name,
+      setName: item.setName,
+      number: item.number,
+      finish: item.finish,
+      condition: item.condition as Condition,
+      tcgplayerId: tcgplayerId || undefined,
+    });
+  }
+  return [...byVariant.values()];
+}
+
 export async function savePriceSyncRun(run: PriceSyncRun): Promise<void> {
   await sql(
     `insert into price_sync_runs (
@@ -345,7 +370,7 @@ async function updateShopifyPrice(productId: string, variantId: string, price: n
 
 export function liveRepriceDeps(): RepriceDeps {
   return {
-    listTracked: async () => trackedSinglesFromBuys(await listAllBuys()),
+    listTracked: async () => trackedSinglesFromStock(await listStock()),
     readVariants: async (tracked) => {
       const found = await withTimeoutRetry(() => readLiveVariants(tracked));
       return tracked.map((item) => found.get(item.variantId || item.productId) ?? null);
@@ -527,7 +552,7 @@ export async function priceSyncStatus(): Promise<{
   const { dailyAutoSyncStatus, AUTO_SYNC_LABEL } = await import("./price-sync-scheduler");
   const [history, tracked, autoSync] = await Promise.all([
     listPriceSyncRuns(10),
-    listAllBuys().then(trackedSinglesFromBuys),
+    listStock().then(trackedSinglesFromStock),
     dailyAutoSyncStatus().catch(() => ({
       label: AUTO_SYNC_LABEL,
       todayEt: etDateKey(new Date()),

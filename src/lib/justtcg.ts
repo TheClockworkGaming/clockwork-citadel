@@ -116,6 +116,7 @@ async function justTcgGet(path: string): Promise<unknown> {
   const response = await fetch(`${JUSTTCG_BASE}${path}`, {
     headers: { "x-api-key": apiKey() },
     cache: "no-store",
+    signal: AbortSignal.timeout(20000),
   });
   if (!response.ok) {
     throw new Error(`JustTCG request failed (${response.status})`);
@@ -129,6 +130,7 @@ async function justTcgPost(path: string, body: unknown): Promise<unknown> {
     headers: { "x-api-key": apiKey(), "content-type": "application/json" },
     cache: "no-store",
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20000),
   });
   if (!response.ok) {
     throw new Error(`JustTCG request failed (${response.status})`);

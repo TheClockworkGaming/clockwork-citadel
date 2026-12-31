@@ -21,6 +21,13 @@ describe("daily auto price sync", () => {
       autoSyncDecision({
         now: after,
         credentialsReady: true,
+        lock: { status: "running", startedAt: new Date(after.getTime() - 46 * 60 * 1000).toISOString() },
+      }).reason,
+    ).toBe("due");
+    expect(
+      autoSyncDecision({
+        now: after,
+        credentialsReady: true,
         runs: [
           {
             id: "reprice-1",

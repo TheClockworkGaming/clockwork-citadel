@@ -12,7 +12,11 @@ export async function GET(request: Request) {
   catchUpDailyPriceSync();
   const status = await priceSyncStatus();
   const previous = await readScanSyncReport();
-  const needsSync = !previous || previous.items.some((item) => !item.shopifyUpdated);
+  const { listStock } = await import("@/lib/stock-store");
+  const stock = await listStock();
+  const stockIds = stock.filter((item) => item.status === "in_stock").map((item) => `${item.id}:${item.scanCode}`).sort().join("|");
+  const reportIds = (previous?.items ?? []).map((item) => `${item.id}:${item.scanCode}`).sort().join("|");
+  const needsSync = !previous || previous.items.some((item) => !item.shopifyUpdated) || stockIds !== reportIds;
   const scanSync = needsSync ? await syncScanBarcodesToShopify().catch(() => previous) : previous;
   return Response.json({ ...status, scanSync }, { headers: { "cache-control": "private, no-store" } });
 }

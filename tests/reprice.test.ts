@@ -4,6 +4,7 @@ import {
   runPriceSync,
   scheduledRepriceDue,
   trackedSinglesFromBuys,
+  trackedSinglesFromStock,
   usableMarketPrice,
   type LiveVariantState,
   type PriceSyncRun,
@@ -159,5 +160,48 @@ describe("Shopify price sync", () => {
         },
       ]),
     ).toBe(false);
+  });
+
+  it("tracks every in-stock Shopify printing once", () => {
+    const tracked = trackedSinglesFromStock([
+      {
+        id: "a",
+        name: "Tamiyo",
+        prefix: "MTG",
+        category: "single",
+        status: "in_stock",
+        qty: 2,
+        condition: "NM",
+        finish: "Normal",
+        setName: "Modern Horizons 3",
+        number: "242",
+        barcode: "CW-MTG-552333-NORMAL",
+        scanCode: "10000024",
+        buyMarket: 10,
+        costPaid: 4,
+        currentMarket: 10,
+        intakeAt: new Date().toISOString(),
+        soldAt: null,
+        soldPrice: null,
+        sourceBuyId: "buy",
+        sourceQuoteNumber: null,
+        sourceType: "quote",
+        payoutType: "cash",
+        boughtAt: new Date().toISOString(),
+        loggedBy: "",
+        imageUrl: "",
+        lastPricedAt: null,
+        sourceLineKey: "line",
+        shopifyProductId: "gid://shopify/Product/1",
+        shopifyVariantId: "gid://shopify/ProductVariant/1",
+        shopifyInventoryItemId: null,
+        listedAt: null,
+        pulledAt: null,
+        pullBatchId: null,
+        variantId: "MTG-552333-NORMAL",
+      },
+    ]);
+    expect(tracked).toHaveLength(1);
+    expect(tracked[0]?.tcgplayerId).toBe("552333");
   });
 });

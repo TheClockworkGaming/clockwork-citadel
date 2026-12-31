@@ -79,10 +79,7 @@ export function buildSalesChart(
     if (range === "today") {
       key = `${parts.ymd}T${String(parts.hour).padStart(2, "0")}`;
       label = `${parts.hour}:00`;
-    } else if (range === "all" && spanDays > 90) {
-      key = parts.ymd.slice(0, 7);
-      label = key;
-    } else if (range === "all") {
+    } else if (range === "all" && spanDays > 45) {
       const day = new Date(`${parts.ymd}T12:00:00Z`);
       const weekStart = new Date(day.getTime() - ((day.getUTCDay() + 6) % 7) * 86_400_000);
       key = weekStart.toISOString().slice(0, 10);
@@ -93,6 +90,16 @@ export function buildSalesChart(
     bucket.profit = Math.round((bucket.profit + Number(sale.profit)) * 100) / 100;
     bucket.cards += 1;
     buckets.set(key, bucket);
+  }
+  if (range === "today" && buckets.size > 0) {
+    const nowParts = etParts(end);
+    const hours = [...buckets.keys()].map((key) => Number(key.slice(-2)));
+    const firstSale = hours.length ? Math.min(...hours) : nowParts.hour;
+    const startHour = Math.min(10, firstSale);
+    for (let hour = startHour; hour <= nowParts.hour; hour += 1) {
+      const key = `${nowParts.ymd}T${String(hour).padStart(2, "0")}`;
+      if (!buckets.has(key)) buckets.set(key, { key, label: `${hour}:00`, sales: 0, profit: 0, cards: 0 });
+    }
   }
   return [...buckets.values()].sort((a, b) => a.key.localeCompare(b.key));
 }
@@ -208,10 +215,11 @@ export async function buildDashboard(
     const age = nowMs - new Date(item.intakeAt).getTime();
     return age <= 21 * 86_400_000 && age + 3 * 86_400_000 > 21 * 86_400_000;
   });
-  const upcoming = openStock
+  const upcomingItems = openStock
     .filter((item) => item.category === "single" && item.status === "in_stock" && (item.currentMarket || item.buyMarket) > 20 && nowMs - new Date(item.intakeAt).getTime() <= 21 * 86_400_000)
-    .map((item) => new Date(item.intakeAt).getTime() + 21 * 86_400_000 + 1)
-    .sort((a, b) => a - b)[0];
+    .map((item) => ({ name: item.name, due: new Date(item.intakeAt).getTime() + 21 * 86_400_000 + 1 }))
+    .sort((a, b) => a.due - b.due);
+  const upcoming = upcomingItems[0]?.due;
   const salesState = await sql<{ last_synced_at: string | Date | null; last_error: string | null }>(
     "select last_synced_at, last_error from shopify_sales_sync where id = 'latest'",
   ).catch(() => []);
@@ -282,6 +290,8 @@ export async function buildDashboard(
       dueCount: dueSoon.reduce((sum, item) => sum + item.qty, 0),
       dueValue: sumMoneyCents(dueSoon.map((item) => (item.currentMarket || item.buyMarket) * item.qty)),
       nextDueAt: upcoming ? new Date(upcoming).toISOString() : null,
+      nextDueName: upcomingItems[0]?.name ?? null,
+      overTwentyCount: openStock.filter((item) => item.category === "single" && item.status === "in_stock" && (item.currentMarket || item.buyMarket) > 20).reduce((sum, item) => sum + item.qty, 0),
       salesSyncedAt: salesState[0]?.last_synced_at ? new Date(salesState[0].last_synced_at).toISOString() : null,
       salesError: salesState[0]?.last_error ?? null,
       priceError: priceState[0]?.status === "failed" ? "Price sync failed" : null,

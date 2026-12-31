@@ -27,6 +27,8 @@ type Dashboard = {
     dueCount: number;
     dueValue: number;
     nextDueAt: string | null;
+    nextDueName: string | null;
+    overTwentyCount: number;
     salesSyncedAt: string | null;
     salesError: string | null;
     priceError: string | null;
@@ -80,24 +82,37 @@ function SalesChart({
   tip: ChartPoint | null;
   onTip: (point: ChartPoint | null) => void;
 }) {
-  const values = points.map((point) => (mode === "sales" ? point.sales : point.profit));
-  const max = Math.max(1, ...values.map((value) => Math.abs(value)));
-  const width = 640;
-  const height = 180;
-  const gap = 8;
-  const bar = Math.max(8, (width - gap * points.length) / Math.max(1, points.length));
+  const max = Math.max(1, ...points.flatMap((point) => [Math.abs(point.sales), Math.abs(point.profit)]));
+  const width = 720;
+  const height = 220;
+  const left = 52;
+  const gap = 10;
+  const slot = Math.max(18, (width - left - 8) / Math.max(1, points.length));
+  const bar = Math.max(6, (slot - gap) / 2);
+  const ticks = [0, 0.5, 1].map((part) => Math.round(max * part * 100) / 100);
   return (
     <div className="sales-chart">
       <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Sales and profit chart">
+        {ticks.map((tick) => {
+          const y = height - 28 - (tick / max) * 140;
+          return (
+            <g key={tick}>
+              <line x1={left} x2={width - 4} y1={y} y2={y} stroke="rgba(195,154,80,0.28)" />
+              <text x={2} y={y + 4} fill="#e4ddd0" fontSize="11">${tick.toFixed(0)}</text>
+            </g>
+          );
+        })}
         {points.map((point, index) => {
-          const value = mode === "sales" ? point.sales : point.profit;
-          const barHeight = Math.max(2, (Math.abs(value) / max) * 130);
-          const x = index * (bar + gap);
-          const marked = point.key.includes("01-04") || point.key.includes("01-08") || point.key.includes("01-09") || point.key.includes("01-10") || point.label.includes("01-04") || point.label.includes("01-08");
+          const salesHeight = Math.max(point.sales ? 2 : 0, (Math.abs(point.sales) / max) * 140);
+          const profitHeight = Math.max(point.profit ? 2 : 0, (Math.abs(point.profit) / max) * 140);
+          const x = left + index * slot;
+          const marked = /01-04|01-08|01-09|01-10/.test(point.key);
           return (
             <g key={point.key} onMouseEnter={() => onTip(point)} onClick={() => onTip(point)}>
-              <rect x={x} y={height - 24 - barHeight} width={bar} height={barHeight} fill={marked ? "#c39a50" : "#78e4b0"} />
-              <text x={x} y={height - 6} fill="#b8b3a6" fontSize="10">{point.label}</text>
+              <rect x={x} y={height - 28 - salesHeight} width={bar} height={salesHeight} fill={marked ? "#e0c27a" : "#c39a50"} />
+              <rect x={x + bar + 2} y={height - 28 - profitHeight} width={bar} height={profitHeight} fill="#78e4b0" />
+              {point.sales ? <text x={x} y={height - 32 - salesHeight} fill="#f2efe9" fontSize="11">{point.sales.toFixed(0)}</text> : null}
+              <text x={x} y={height - 8} fill="#e4ddd0" fontSize="11">{point.label}</text>
             </g>
           );
         })}
@@ -209,37 +224,40 @@ export function DashboardPanel({ onOpenSold, onOpenStock }: { onOpenSold?: () =>
 
   return (
     <section className="panel dashboard-panel">
-      <h2 style={{ marginTop: 0 }}>Today at a glance</h2>
+      <h2 style={{ marginTop: 0 }}>{range === "7d" ? "Last 7 days" : range === "30d" ? "Last 30 days" : range === "all" ? "All time" : "Today at a glance"}</h2>
       {Date.now() < Date.parse("2027-01-04T05:00:00.000Z") ? (
-        <p className="muted">Soft open Jan 4 · Grand opening Jan 8–10 · {Math.max(0, Math.ceil((Date.parse("2027-01-04T05:00:00.000Z") - Date.now()) / 86_400_000))} days to soft open</p>
+        <p className="muted">Soft open Jan 4 · Grand opening <span className="nowrap">Jan 8–10</span> · {Math.max(0, Math.ceil((Date.parse("2027-01-04T05:00:00.000Z") - Date.now()) / 86_400_000))} days to soft open</p>
       ) : null}
+      <div className="dashboard-columns">
+      <div className="dashboard-main">
       <div className="glance-tiles">
         <button type="button" className="glance-tile" onClick={() => onOpenSold?.()}>
           <span className="muted">Sales</span>
           <strong className="money">{formatMoney(data.current.combined.revenue)}</strong>
+          <span className="tile-sub muted"> </span>
         </button>
         <button type="button" className="glance-tile" onClick={() => onOpenSold?.()}>
           <span className="muted">Profit</span>
           <strong className="money">{formatMoney(data.current.combined.profit)}</strong>
-          <span className="muted">{data.current.combined.margin}% margin</span>
+          <span className="tile-sub muted">{data.current.combined.margin}% margin</span>
         </button>
         <button type="button" className="glance-tile" onClick={() => onOpenSold?.()}>
           <span className="muted">Cards sold</span>
           <strong>{data.current.combined.sold}</strong>
+          <span className="tile-sub muted"> </span>
         </button>
         <button type="button" className="glance-tile" onClick={() => onOpenStock?.()}>
           <span className="muted">Cards bought</span>
           <strong>{data.current.combined.bought}</strong>
-          <span style={{ color: "var(--cash)" }}>Cash {formatMoney(data.current.combined.cashSpent)}</span>
-          <span style={{ color: "var(--credit)" }}>Store credit {formatMoney(data.current.combined.creditSpent)}</span>
+          <span className="tile-sub" style={{ color: "var(--cash)" }}>Cash {formatMoney(data.current.combined.cashSpent)}</span>
+          <span className="tile-sub nowrap" style={{ color: "var(--credit)" }}>Store credit {formatMoney(data.current.combined.creditSpent)}</span>
         </button>
       </div>
-      <p className="right-now muted">Right now · Inventory {formatMoney(data.allTime.inventoryValue)} · {data.inStockCount ?? 0} cards in stock · date filter does not change these</p>
       <div className="chip-row glance-filters">
-        {([["today", "Today"], ["7d", "7 days"], ["30d", "30 days"], ["all", "All"]] as const).map(([id, label]) => (
-          <button key={id} className={`chip ${range === id ? "active" : ""}`} onClick={() => setRange(id)}>{label}</button>
+        {([["today", "Today", "Today"], ["7d", "7 days", "7d"], ["30d", "30 days", "30d"], ["all", "All", "All"]] as const).map(([id, label, short]) => (
+          <button key={id} className={`chip ${range === id ? "active" : ""}`} onClick={() => setRange(id)}><span className="label-long">{label}</span><span className="label-short">{short}</span></button>
         ))}
-        <button className="chip" onClick={() => setFiltersOpen((value) => !value)}>{filtersOpen ? "Hide filters" : "Filters"}</button>
+        <button className="chip" onClick={() => setFiltersOpen((value) => !value)}>{filtersOpen ? "Hide" : "Filters"}</button>
       </div>
       {filtersOpen ? (
         <div className="filters-panel">
@@ -267,14 +285,16 @@ export function DashboardPanel({ onOpenSold, onOpenStock }: { onOpenSold?: () =>
           <button className="btn secondary" onClick={() => load("custom").catch((error: unknown) => setLoadError(error instanceof Error ? error.message : "Could not load the dashboard."))}>Apply</button>
         </div>
       ) : null}
-      <p className="muted">
-        Singles only · Shopify sales updated {data.attention?.salesSyncedAt ? `${new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(data.attention.salesSyncedAt))} ET` : "not yet"}
-        {loadedAt ? ` · figures from ${new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }).format(new Date(loadedAt))} ET` : ""}
-      </p>
-      <button className="btn secondary" onClick={() => load().catch((error: unknown) => setLoadError(error instanceof Error ? error.message : "Could not load the dashboard."))}>Refresh</button>
+      <div className="note-row">
+        <p className="muted">
+          Singles only · Shopify sales updated {data.attention?.salesSyncedAt ? `${new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(data.attention.salesSyncedAt))} ET` : "not yet"}
+          {loadedAt ? ` · figures from ${new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }).format(new Date(loadedAt))} ET` : ""}
+        </p>
+        <button className="btn secondary" onClick={() => load().catch((error: unknown) => setLoadError(error instanceof Error ? error.message : "Could not load the dashboard."))}>Refresh</button>
+      </div>
       {loadError ? <p className="warn-text">{loadError} <button className="btn secondary" onClick={() => load().catch(() => undefined)}>Retry</button></p> : null}
-      {range !== "all" && (data.previous.combined.bought > 0 || data.previous.combined.sold > 0 || data.previous.combined.revenue > 0) ? (
-        <p className="muted">Vs prior profit {formatMoney(delta)}</p>
+      {range !== "all" && data.previous.combined.sold > 0 ? (
+        <p className="muted">Profit vs {range === "today" ? "yesterday" : "the prior period"}: {delta >= 0 ? "+" : ""}{formatMoney(delta)}</p>
       ) : null}
 
       <h3>Sales and profit</h3>
@@ -291,32 +311,34 @@ export function DashboardPanel({ onOpenSold, onOpenStock }: { onOpenSold?: () =>
         <SalesChart points={data.chart ?? []} mode={chartMode} tip={chartTip} onTip={setChartTip} />
       )}
 
+      </div>
+      <aside className="dashboard-side">
+      <p className="right-now muted">Right now · Inventory {formatMoney(data.allTime.inventoryValue)} · {data.inStockCount ?? 0} cards in stock · date filter does not change these</p>
       <h3>Needs attention</h3>
-      {(data.attention?.readyCount || data.attention?.dueCount || data.attention?.salesError || data.attention?.priceError || data.needsAttention.quotes.length) ? (
-        <div className="attention-list">
-          {data.attention?.readyCount ? (
-            <button type="button" className="card-row" onClick={() => document.getElementById("tcg-pull-list")?.scrollIntoView({ behavior: "smooth" })}>
-              <span>Ready for TCGplayer · {data.attention.readyCount}</span>
-              <span className="money">{formatMoney(data.attention.readyValue)}</span>
-            </button>
-          ) : null}
-          {data.attention?.dueCount ? (
-            <button type="button" className="card-row" onClick={() => document.getElementById("tcg-pull-list")?.scrollIntoView({ behavior: "smooth" })}>
-              <span>Due in the next 3 days · {data.attention.dueCount}</span>
-              <span className="money">{formatMoney(data.attention.dueValue)}</span>
-            </button>
-          ) : null}
-          {data.attention?.salesError ? <p className="warn-text">Sales sync: {data.attention.salesError}</p> : null}
-          {data.attention?.priceError ? <p className="warn-text">{data.attention.priceError}</p> : null}
-          {data.needsAttention.quotes.length ? <p className="muted">Open quotes: {data.needsAttention.quotes.join(", ")}</p> : null}
-        </div>
-      ) : (
-        <p className="muted">Nothing needs attention{data.attention?.nextDueAt ? ` · next card due ${new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric" }).format(new Date(data.attention.nextDueAt))}` : ""}</p>
-      )}
+      <div className="attention-list">
+        <button type="button" className="card-row" onClick={() => document.getElementById("tcg-pull-list")?.scrollIntoView({ behavior: "smooth" })}>
+          <span>Ready for TCGplayer: {data.attention?.readyCount ?? 0} cards</span>
+          <span className="money">{formatMoney(data.attention?.readyValue ?? 0)}</span>
+        </button>
+        <button type="button" className="card-row" onClick={() => document.getElementById("tcg-pull-list")?.scrollIntoView({ behavior: "smooth" })}>
+          <span>Due in next 3 days: {data.attention?.dueCount ?? 0} cards</span>
+          <span className="money">{formatMoney(data.attention?.dueValue ?? 0)}</span>
+        </button>
+        <p className="muted">
+          {data.attention?.nextDueAt && data.attention.nextDueName
+            ? `Next card due ${new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric" }).format(new Date(data.attention.nextDueAt))} (${data.attention.nextDueName})`
+            : data.attention?.overTwentyCount
+              ? "No card over $20 is waiting on the 21-day rule."
+              : "Nothing over $20 in stock yet"}
+        </p>
+        {data.attention?.salesError ? <p className="warn-text">Sales sync: {data.attention.salesError}</p> : null}
+        {data.attention?.priceError ? <p className="warn-text">{data.attention.priceError}</p> : null}
+        {data.needsAttention.quotes.length ? <p className="muted">Open quotes: {data.needsAttention.quotes.join(", ")}</p> : null}
+      </div>
       <h3>Aging</h3>
       <p className="muted">Age counts from the purchase date.</p>
       <div className="aging-chart">
-        {Object.entries(data.aging).map(([key, value]) => {
+        {Object.entries(data.aging).filter(([, value]) => value > 0).map(([key, value]) => {
           const max = Math.max(1, ...Object.values(data.aging));
           return (
             <div className="aging-row" key={key}>
@@ -326,6 +348,9 @@ export function DashboardPanel({ onOpenSold, onOpenStock }: { onOpenSold?: () =>
             </div>
           );
         })}
+        {Object.values(data.aging).some((value) => value === 0) ? <p className="muted">Older buckets: none yet</p> : null}
+      </div>
+      </aside>
       </div>
       {(["singles", "sealed", "accessories"] as const).map((key) => (
         <div className="card-row" key={key}>

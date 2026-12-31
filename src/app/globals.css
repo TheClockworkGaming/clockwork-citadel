@@ -911,8 +911,19 @@ button { cursor: pointer; }
 }
 
 .glance-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
-.glance-tile { display: grid; gap: 4px; text-align: left; padding: 14px; border: 1px solid var(--brass-line); border-radius: 14px; background: var(--card); color: var(--parchment); }
+.glance-tile { display: grid; grid-template-rows: auto auto 1fr; gap: 4px; text-align: left; padding: 14px; min-height: 132px; border: 1px solid var(--brass-line); border-radius: 14px; background: var(--card); color: var(--parchment); }
 .glance-tile strong { font-size: 1.6rem; font-variant-numeric: tabular-nums; }
+.tile-sub { font-size: 0.78rem; }
+.nowrap { white-space: nowrap; }
+.label-short { display: none; }
+.note-row { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+.note-row p { margin: 0; }
+.dashboard-panel h3 { margin-top: 22px; }
+.dashboard-panel .muted, .dashboard-side .muted { color: #d9d3c6; }
+.dashboard-columns { display: grid; gap: 18px; }
+@media (min-width: 1100px) {
+  .dashboard-columns { grid-template-columns: minmax(0, 1.6fr) minmax(280px, 0.8fr); align-items: start; }
+}
 .right-now { margin-top: 10px; }
 .glance-filters, .filters-panel, .dashboard-panel { max-width: 100%; overflow-x: hidden; }
 .sales-chart { margin-top: 8px; }
@@ -952,15 +963,21 @@ button { cursor: pointer; }
 
 @media (max-width: 979px) {
   .citadel-top {
-    grid-template-columns: 1fr auto;
-    gap: 8px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 6px;
     min-height: 0;
-    padding: 8px 12px;
+    padding: 6px 10px;
   }
-  .top-nav { grid-column: 1 / -1; justify-content: flex-start; }
-  .top-nav button { padding: 0 8px; font-size: 0.82rem; }
-  .top-status { grid-column: 1 / -1; justify-content: flex-start; flex-wrap: wrap; white-space: normal; font-size: 0.75rem; }
-  .citadel-emblem { width: 36px; height: 36px; }
+  .top-nav { justify-content: flex-start; }
+  .top-nav button { padding: 0 6px; font-size: 0.75rem; }
+  .top-status { justify-content: flex-end; flex-wrap: nowrap; white-space: nowrap; font-size: 0.7rem; }
+  .top-status span:nth-child(2) { display: none; }
+  .citadel-emblem { width: 28px; height: 28px; }
+  .brand-mark strong, .brand-mark span { font-size: 0.72rem; }
+  .label-long { display: none; }
+  .label-short { display: inline; }
+  .glance-filters { flex-wrap: nowrap; }
+  .glance-filters .chip { padding: 4px 8px; font-size: 0.78rem; }
   .quote-pane.desktop-only { display: none; }
 }
 

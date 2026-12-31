@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import { code128CValues } from "../src/lib/code128";
 import { buildDymoPdf, DYMO_BAR_HEIGHT, DYMO_MODULE_PT, DYMO_QUIET_MODULES, dymoBarcodeLayout } from "../src/lib/dymo-pdf";
+import { readFileSync } from "node:fs";
 import { variantUpdateInput } from "../src/lib/shopify";
 import { insertStock, listStock } from "../src/lib/stock-store";
 import { citadelAvailableQty } from "../src/lib/stock-store";
@@ -101,5 +102,13 @@ describe("scannable labels", () => {
       sku: "MTG-1-NORMAL-NM",
       cost: 1,
     }).barcodes).toEqual([{ value: "10000001" }]);
+  });
+
+  it("reads and writes Shopify barcodes with the 2026-10 barcodes field", () => {
+    const sync = readFileSync("src/lib/shopify-scan-sync.ts", "utf8");
+    expect(sync).toContain("barcodes(first: 20)");
+    expect(sync).toContain("barcodes: wanted.map((value) => ({ value }))");
+    expect(sync).not.toContain("productVariant { barcode");
+    expect(sync).toContain("does not match Citadel SKU");
   });
 });

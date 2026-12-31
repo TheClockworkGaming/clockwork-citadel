@@ -24,7 +24,17 @@ type PriceSyncRun = {
   errors: Array<{ title: string; message: string }>;
 };
 
+type ScanSyncItem = {
+  id: string;
+  name: string;
+  scanCode: string;
+  shopifyUpdated: boolean;
+  shopifyBarcodes: string[];
+  error?: string;
+};
+
 type PriceSyncStatus = {
+  scanSync?: { ranAt: string; items: ScanSyncItem[] } | null;
   latest: PriceSyncRun | null;
   history: PriceSyncRun[];
   trackedCount: number;
@@ -139,6 +149,19 @@ export function PriceSyncPanel() {
         {busy ? "Syncing prices…" : "Sync Prices Now"}
       </button>
       {error ? <p className="warn-text">{error}</p> : null}
+      <div className="price-sync-log" style={{ marginTop: 12 }}>
+        <strong>Scan barcodes</strong>
+        <p className="muted">
+          {status.scanSync
+            ? `${status.scanSync.items.filter((item) => item.shopifyUpdated).length} of ${status.scanSync.items.length} Shopify barcodes match the numeric code.`
+            : "Scan barcode migration has not run yet."}
+        </p>
+        {(status.scanSync?.items ?? []).map((item) => (
+          <p className={item.error ? "warn-text" : "muted"} key={item.id}>
+            {item.name} · {item.scanCode} · {item.shopifyUpdated ? `Shopify ${item.shopifyBarcodes.join(", ")}` : item.error || "Not updated"}
+          </p>
+        ))}
+      </div>
       {!error && latest && latest.status !== "ok" && latest.errors[0] ? (
         <p className="warn-text">
           {latest.errors[0].title}: {latest.errors[0].message}

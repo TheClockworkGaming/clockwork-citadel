@@ -138,7 +138,7 @@ export const PUBLISH_POS_MUTATION = `mutation CitadelPublishPos($id: ID!, $input
 
 export const FIND_VARIANT_QUERY = `query CitadelFindVariant($query: String!) {
   productVariants(first: 5, query: $query) {
-    nodes { id sku product { id status } inventoryItem { id } }
+    nodes { id sku product { id status } inventoryItem { id } barcodes(first: 5) { nodes { value } } }
   }
 }`;
 

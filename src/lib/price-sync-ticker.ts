@@ -6,6 +6,7 @@ const tickerState = globalThis as unknown as {
   citadelPublishTicker?: ReturnType<typeof setInterval>;
   citadelPriceSyncTickRunning?: boolean;
   citadelUnlistSweepRunning?: boolean;
+  citadelScanSyncRunning?: boolean;
   citadelPublishSweepRunning?: boolean;
 };
 
@@ -25,13 +26,24 @@ function tick(): void {
       .then((mod) => mod.sweepPendingUnlists())
       .then(() => import("./shopify-draft-sweep"))
       .then((mod) => mod.sweepOrphanDraftProducts())
-      .then(() => import("./shopify-scan-sync"))
-      .then((mod) => mod.syncScanBarcodesToShopify())
       .catch(() => undefined)
       .finally(() => {
         tickerState.citadelUnlistSweepRunning = false;
       });
   }
+}
+
+function scanTick(): void {
+  if (tickerState.citadelScanSyncRunning) return;
+  tickerState.citadelScanSyncRunning = true;
+  void import("./shopify-scan-sync")
+    .then((mod) => mod.syncScanBarcodesToShopify())
+    .catch((error: unknown) => {
+      console.error("Scan barcode sync failed", error instanceof Error ? error.message : error);
+    })
+    .finally(() => {
+      tickerState.citadelScanSyncRunning = false;
+    });
 }
 
 function publishTick(): void {
@@ -48,8 +60,12 @@ function publishTick(): void {
 export function startPriceSyncTicker(): void {
   if (process.env.VITEST || process.env.NEXT_PHASE === "phase-production-build") return;
   if (tickerState.citadelPriceSyncTicker) return;
-  tickerState.citadelPriceSyncTicker = setInterval(tick, TICK_MS);
+  tickerState.citadelPriceSyncTicker = setInterval(() => {
+    tick();
+    scanTick();
+  }, TICK_MS);
   tickerState.citadelPublishTicker = setInterval(publishTick, PUBLISH_TICK_MS);
   tick();
+  scanTick();
   publishTick();
 }

@@ -7,9 +7,9 @@ import { formatSyncBadge } from "../src/lib/sync-badge";
 
 describe("clockwork core", () => {
   it("exposes the v1.2 build badge", () => {
-    expect(BUILD_VERSION).toBe("v1.6.1");
-    expect(BUILD_TITLE).toBe("Scannable Labels");
-    expect(BUILD_BADGE).toBe("v1.6.1 · Scannable Labels");
+    expect(BUILD_VERSION).toBe("v1.6.2");
+    expect(BUILD_TITLE).toBe("Barcode Migration");
+    expect(BUILD_BADGE).toBe("v1.6.2 · Barcode Migration");
   });
 
   it("isolates quote, DYMO, and pull-list prints through a body portal", () => {

@@ -1,5 +1,6 @@
 import { catchUpDailyPriceSync } from "@/lib/price-sync-scheduler";
 import { priceSyncStatus, refreshOpenStockMarkets, runPriceSync } from "@/lib/reprice";
+import { readScanSyncReport, syncScanBarcodesToShopify } from "@/lib/shopify-scan-sync";
 import { rateLimit, requireStaff } from "@/lib/staff-auth";
 
 export const runtime = "nodejs";
@@ -10,7 +11,10 @@ export async function GET(request: Request) {
   if (identity instanceof Response) return identity;
   catchUpDailyPriceSync();
   const status = await priceSyncStatus();
-  return Response.json(status, { headers: { "cache-control": "private, no-store" } });
+  const previous = await readScanSyncReport();
+  const needsSync = !previous || previous.items.some((item) => !item.shopifyUpdated);
+  const scanSync = needsSync ? await syncScanBarcodesToShopify().catch(() => previous) : previous;
+  return Response.json({ ...status, scanSync }, { headers: { "cache-control": "private, no-store" } });
 }
 
 export async function POST(request: Request) {

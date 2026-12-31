@@ -8,7 +8,7 @@ import {
   isEnglishLanguage,
 } from "./english-only";
 import { findVariant } from "./sample-catalog";
-import { isSealedOrJumboSingle } from "./singles-filter";
+import { isSealedOrJumboSingle, looksLikeCollectorNumber } from "./singles-filter";
 import { getLiveVariant, saveLiveVariants } from "./store";
 import type { CardVariant, GamePrefix } from "./types";
 
@@ -402,8 +402,9 @@ export async function searchCatalog(query: string, game: GamePrefix | "ALL" = "A
   try {
     const params = new URLSearchParams({
       q,
-      limit: "20",
+      limit: "100",
     });
+    if (looksLikeCollectorNumber(q)) params.set("number", q);
     if (game !== "ALL") {
       const gameId = await resolveGameId(game);
       if (ENGLISH_ONLY && !isEnglishGameId(gameId)) {
@@ -416,15 +417,22 @@ export async function searchCatalog(query: string, game: GamePrefix | "ALL" = "A
     try {
       json = (await justTcgGet(`/cards?${params.toString()}`)) as { data?: JustTcgCard[] };
     } catch (error) {
-      if (!ENGLISH_ONLY) throw error;
-      params.delete("language");
-      json = (await justTcgGet(`/cards?${params.toString()}`)) as { data?: JustTcgCard[] };
+      if (params.has("number")) {
+        params.delete("number");
+        json = (await justTcgGet(`/cards?${params.toString()}`)) as { data?: JustTcgCard[] };
+      } else if (!ENGLISH_ONLY) {
+        throw error;
+      } else {
+        params.delete("language");
+        json = (await justTcgGet(`/cards?${params.toString()}`)) as { data?: JustTcgCard[] };
+      }
     }
     let variants = filterEnglishVariants(mapJustTcgCards(json.data ?? [], game === "ALL" ? undefined : game));
     if (game !== "ALL") variants = variants.filter((variant) => variant.prefix === game);
     let fallback = false;
     if (game !== "ALL" && variants.length === 0) {
-      const fallbackParams = new URLSearchParams({ q, limit: "20" });
+      const fallbackParams = new URLSearchParams({ q, limit: "100" });
+      if (looksLikeCollectorNumber(q)) fallbackParams.set("number", q);
       if (ENGLISH_ONLY) fallbackParams.set("language", "English");
       let fallbackJson: { data?: JustTcgCard[] };
       try {

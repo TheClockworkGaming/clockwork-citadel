@@ -13,7 +13,7 @@ import { mapJustTcgCards } from "../src/lib/justtcg";
 import { cardImageSrc, finishLabel, groupPrintings } from "../src/lib/printings";
 import { ENGLISH_ONLY, filterEnglishVariants, isEnglishCard, isEnglishGameId } from "../src/lib/english-only";
 import { defaultFinish } from "../src/lib/printings";
-import { isSealedOrJumboSingle } from "../src/lib/singles-filter";
+import { isSealedOrJumboSingle, looksLikeCollectorNumber } from "../src/lib/singles-filter";
 import { resetLinePrice, roundLineTotal, roundQuoteTotal, setLineUnit } from "../src/lib/quote-pricing";
 import {
   INVENTORY_ACTIVATE_MUTATION,
@@ -201,6 +201,34 @@ describe("catalog and Shopify SOP", () => {
     expect(isSealedOrJumboSingle({ name: "Charizard EX Box", number: "N/A" })).toBe(true);
     expect(isSealedOrJumboSingle({ name: "Pikachu Jumbo", number: "25" })).toBe(true);
     expect(isSealedOrJumboSingle({ name: "Old Gnawbone", number: "197" })).toBe(false);
+    expect(looksLikeCollectorNumber("4/102")).toBe(true);
+    expect(looksLikeCollectorNumber("Charizard")).toBe(false);
+    expect(isSealedOrJumboSingle({
+      name: "Charizard",
+      setName: "ME: 30th Celebration Classic Collection",
+      number: "4/102",
+      rarity: "Classic Collection",
+    })).toBe(false);
+    expect(isSealedOrJumboSingle({
+      name: "Lightning Bolt",
+      setName: "Commander Collection: Black",
+      number: "1",
+    })).toBe(false);
+    const classic = mapJustTcgCards([
+      {
+        name: "Charizard",
+        game: "Pokemon",
+        set_name: "ME: 30th Celebration Classic Collection",
+        number: "4/102",
+        rarity: "Classic Collection",
+        tcgplayerId: "714372",
+        variants: [{ condition: "Near Mint", printing: "Holofoil", price: 125.69 }],
+      },
+    ]);
+    expect(classic).toHaveLength(1);
+    expect(classic[0]?.number).toBe("4/102");
+    expect(classic[0]?.finish).toBe("Holofoil");
+    expect(classic[0]?.market).toBe(125.69);
     const mapped = mapJustTcgCards([
       {
         name: "Charizard EX Box",

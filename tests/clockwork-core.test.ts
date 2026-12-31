@@ -8,9 +8,9 @@ import { formatSyncBadge } from "../src/lib/sync-badge";
 
 describe("clockwork core", () => {
   it("exposes the v1.2 build badge", () => {
-    expect(BUILD_VERSION).toBe("v1.7.4");
-    expect(BUILD_TITLE).toBe("Dashboard Filters");
-    expect(BUILD_BADGE).toBe("v1.7.4 · Dashboard Filters");
+    expect(BUILD_VERSION).toBe("v1.8");
+    expect(BUILD_TITLE).toBe("Today at a Glance");
+    expect(BUILD_BADGE).toBe("v1.8 · Today at a Glance");
   });
 
   it("isolates quote, DYMO, and pull-list prints through a body portal", () => {
@@ -64,6 +64,8 @@ describe("clockwork core", () => {
     expect(isStaleSingle({ status: "in_stock", category: "single", intakeAt: "2026-12-01T12:00:00.000Z", listedAt: "2026-12-01T12:00:00.000Z", currentMarket: 25, buyMarket: 25 }, 21, 20, now)).toBe(true);
     expect(isStaleSingle({ status: "in_stock", category: "single", intakeAt: "2026-12-20T12:00:00.000Z", listedAt: "2026-12-20T12:00:00.000Z", currentMarket: 25, buyMarket: 25 }, 21, 20, now)).toBe(false);
     expect(isStaleSingle({ status: "in_stock", category: "single", intakeAt: "2026-12-01T12:00:00.000Z", listedAt: "2026-12-01T12:00:00.000Z", currentMarket: 12, buyMarket: 12 }, 21, 20, now)).toBe(false);
+    expect(isStaleSingle({ status: "in_stock", category: "single", intakeAt: "2026-12-06T12:00:00.000Z", listedAt: "2026-12-06T12:00:00.000Z", currentMarket: 25, buyMarket: 25 }, 21, 20, now)).toBe(false);
+    expect(isStaleSingle({ status: "in_stock", category: "single", intakeAt: "2026-12-01T12:00:00.000Z", listedAt: "2026-12-01T12:00:00.000Z", currentMarket: 20, buyMarket: 20 }, 21, 20, now)).toBe(false);
     const csv = handoffCsv([{
       id: "STK-1",
       name: "Sheoldred",

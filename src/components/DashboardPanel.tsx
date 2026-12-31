@@ -7,15 +7,30 @@ import { formatMoney } from "@/lib/money";
 import { printIsolated } from "@/lib/print";
 
 type Period = {
-  combined: { bought: number; spent: number; revenue: number; profit: number; margin: number; sellThrough: number };
+  combined: { bought: number; spent: number; revenue: number; profit: number; margin: number; sellThrough: number; sold: number; cashSpent: number; creditSpent: number };
   groups: Record<string, { bought: number; spent: number; revenue: number; profit: number }>;
 };
+
+type ChartPoint = { key: string; label: string; sales: number; profit: number; cards: number };
 
 type Dashboard = {
   current: Period;
   previous: Period;
   allTime: { revenue: number; profit: number; inventoryValue: number; unrealized: number; unrealizedPct: number };
   aging: Record<string, number>;
+  agingValue?: Record<string, number>;
+  chart?: ChartPoint[];
+  inStockCount?: number;
+  attention?: {
+    readyCount: number;
+    readyValue: number;
+    dueCount: number;
+    dueValue: number;
+    nextDueAt: string | null;
+    salesSyncedAt: string | null;
+    salesError: string | null;
+    priceError: string | null;
+  };
   games: Record<string, number>;
   tcgRows: Array<{ prefix: string; inStock: number; invValue: number; costBasis: number; revenue: number; profit: number; margin: number; roi: number; turn: number; sellThrough: number; avgDays: number }>;
   snapshotNote: string;
@@ -54,8 +69,46 @@ const RANGES = [
   ["custom", "Custom"],
 ] as const;
 
-export function DashboardPanel() {
-  const [range, setRange] = useState("month");
+function SalesChart({
+  points,
+  mode,
+  tip,
+  onTip,
+}: {
+  points: ChartPoint[];
+  mode: "sales" | "profit";
+  tip: ChartPoint | null;
+  onTip: (point: ChartPoint | null) => void;
+}) {
+  const values = points.map((point) => (mode === "sales" ? point.sales : point.profit));
+  const max = Math.max(1, ...values.map((value) => Math.abs(value)));
+  const width = 640;
+  const height = 180;
+  const gap = 8;
+  const bar = Math.max(8, (width - gap * points.length) / Math.max(1, points.length));
+  return (
+    <div className="sales-chart">
+      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Sales and profit chart">
+        {points.map((point, index) => {
+          const value = mode === "sales" ? point.sales : point.profit;
+          const barHeight = Math.max(2, (Math.abs(value) / max) * 130);
+          const x = index * (bar + gap);
+          const marked = point.key.includes("01-04") || point.key.includes("01-08") || point.key.includes("01-09") || point.key.includes("01-10") || point.label.includes("01-04") || point.label.includes("01-08");
+          return (
+            <g key={point.key} onMouseEnter={() => onTip(point)} onClick={() => onTip(point)}>
+              <rect x={x} y={height - 24 - barHeight} width={bar} height={barHeight} fill={marked ? "#c39a50" : "#78e4b0"} />
+              <text x={x} y={height - 6} fill="#b8b3a6" fontSize="10">{point.label}</text>
+            </g>
+          );
+        })}
+      </svg>
+      {tip ? <p className="muted">{tip.label} · {formatMoney(mode === "sales" ? tip.sales : tip.profit)} · {tip.cards} cards</p> : <p className="muted">Tap or hover a bar for exact dollars and cards.</p>}
+    </div>
+  );
+}
+
+export function DashboardPanel({ onOpenSold, onOpenStock }: { onOpenSold?: () => void; onOpenStock?: () => void }) {
+  const [range, setRange] = useState("today");
   const [game, setGame] = useState("ALL");
   const [source, setSource] = useState("all");
   const [start, setStart] = useState("");
@@ -70,6 +123,11 @@ export function DashboardPanel() {
   const [batches, setBatches] = useState<PullBatch[]>([]);
   const [pullNote, setPullNote] = useState("");
   const [printBatch, setPrintBatch] = useState<PullBatch | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [chartMode, setChartMode] = useState<"sales" | "profit">("sales");
+  const [chartTip, setChartTip] = useState<ChartPoint | null>(null);
+  const [loadedAt, setLoadedAt] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState("");
 
   async function load(next = range) {
     const params = new URLSearchParams({ range: next, game, source });
@@ -78,9 +136,12 @@ export function DashboardPanel() {
       params.set("end", end);
     }
     const response = await fetch(`/api/dashboard?${params}`);
-    const json = (await response.json()) as Dashboard;
+    const json = (await response.json()) as Dashboard & { error?: string };
+    if (!response.ok) throw new Error(json.error ?? "Could not load the dashboard.");
     setData(json);
     setGoals(json.goals);
+    setLoadedAt(new Date().toISOString());
+    setLoadError("");
   }
 
   async function loadHandoff() {
@@ -91,7 +152,11 @@ export function DashboardPanel() {
   }
 
   useEffect(() => {
-    load().catch(() => undefined);
+    load().catch((error: unknown) => setLoadError(error instanceof Error ? error.message : "Could not load the dashboard."));
+    const timer = window.setInterval(() => {
+      load().catch((error: unknown) => setLoadError(error instanceof Error ? error.message : "Could not load the dashboard."));
+    }, 5 * 60 * 1000);
+    return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [range, game, source]);
 
@@ -112,7 +177,14 @@ export function DashboardPanel() {
   const selectedItems = useMemo(() => stale.filter((item) => selected.includes(item.id)), [stale, selected]);
   const selectedValue = selectedItems.reduce((sum, item) => sum + item.listPrice * item.qty, 0);
 
-  if (!data) return <section className="panel"><p className="muted">Loading dashboard…</p></section>;
+  if (!data) {
+    return (
+      <section className="panel">
+        <p className="muted">{loadError || "Loading dashboard…"}</p>
+        {loadError ? <button className="btn" onClick={() => load().catch((error: unknown) => setLoadError(error instanceof Error ? error.message : "Could not load the dashboard."))}>Retry</button> : null}
+      </section>
+    );
+  }
 
   const delta = data.current.combined.profit - data.previous.combined.profit;
   const unrealizedLabel = `${data.allTime.unrealized >= 0 ? "+" : ""}${formatMoney(data.allTime.unrealized)} (${data.allTime.unrealizedPct}%)`;
@@ -137,39 +209,123 @@ export function DashboardPanel() {
 
   return (
     <section className="panel dashboard-panel">
-      <h2 style={{ marginTop: 0 }}>Dashboard</h2>
-      <div className="chip-row">
-        {RANGES.map(([id, label]) => (
+      <h2 style={{ marginTop: 0 }}>Today at a glance</h2>
+      {Date.now() < Date.parse("2027-01-04T05:00:00.000Z") ? (
+        <p className="muted">Soft open Jan 4 · Grand opening Jan 8–10 · {Math.max(0, Math.ceil((Date.parse("2027-01-04T05:00:00.000Z") - Date.now()) / 86_400_000))} days to soft open</p>
+      ) : null}
+      <div className="glance-tiles">
+        <button type="button" className="glance-tile" onClick={() => onOpenSold?.()}>
+          <span className="muted">Sales</span>
+          <strong className="money">{formatMoney(data.current.combined.revenue)}</strong>
+        </button>
+        <button type="button" className="glance-tile" onClick={() => onOpenSold?.()}>
+          <span className="muted">Profit</span>
+          <strong className="money">{formatMoney(data.current.combined.profit)}</strong>
+          <span className="muted">{data.current.combined.margin}% margin</span>
+        </button>
+        <button type="button" className="glance-tile" onClick={() => onOpenSold?.()}>
+          <span className="muted">Cards sold</span>
+          <strong>{data.current.combined.sold}</strong>
+        </button>
+        <button type="button" className="glance-tile" onClick={() => onOpenStock?.()}>
+          <span className="muted">Cards bought</span>
+          <strong>{data.current.combined.bought}</strong>
+          <span style={{ color: "var(--cash)" }}>Cash {formatMoney(data.current.combined.cashSpent)}</span>
+          <span style={{ color: "var(--credit)" }}>Store credit {formatMoney(data.current.combined.creditSpent)}</span>
+        </button>
+      </div>
+      <p className="right-now muted">Right now · Inventory {formatMoney(data.allTime.inventoryValue)} · {data.inStockCount ?? 0} cards in stock · date filter does not change these</p>
+      <div className="chip-row glance-filters">
+        {([["today", "Today"], ["7d", "7 days"], ["30d", "30 days"], ["all", "All"]] as const).map(([id, label]) => (
           <button key={id} className={`chip ${range === id ? "active" : ""}`} onClick={() => setRange(id)}>{label}</button>
         ))}
+        <button className="chip" onClick={() => setFiltersOpen((value) => !value)}>{filtersOpen ? "Hide filters" : "Filters"}</button>
       </div>
-      <div className="chip-row" style={{ marginTop: 8 }}>
-        {["ALL", "MTG", "PKMN", "RB", "LOR", "OP"].map((value) => (
-          <button key={value} className={`chip ${game === value ? "active" : ""}`} onClick={() => setGame(value)}>{value === "ALL" ? "All Games" : value}</button>
-        ))}
-      </div>
-      <div className="chip-row" style={{ marginTop: 8 }}>
-        {[["all", "All Sources"], ["quick_buy", "Quick Buy"], ["quote", "Quotes"]].map(([value, label]) => (
-          <button key={value} className={`chip ${source === value ? "active" : ""}`} onClick={() => setSource(value)}>{label}</button>
-        ))}
-      </div>
+      {filtersOpen ? (
+        <div className="filters-panel">
+          <div className="chip-row">
+            {RANGES.filter(([id]) => !["today", "7d", "30d", "all"].includes(id)).map(([id, label]) => (
+              <button key={id} className={`chip ${range === id ? "active" : ""}`} onClick={() => setRange(id)}>{label}</button>
+            ))}
+          </div>
+          <div className="chip-row" style={{ marginTop: 8 }}>
+            {["ALL", "MTG", "PKMN", "RB", "LOR", "OP"].map((value) => (
+              <button key={value} className={`chip ${game === value ? "active" : ""}`} onClick={() => setGame(value)}>{value === "ALL" ? "All Games" : value}</button>
+            ))}
+          </div>
+          <div className="chip-row" style={{ marginTop: 8 }}>
+            {[["all", "All Sources"], ["quick_buy", "Quick Buy"], ["quote", "Quotes"]].map(([value, label]) => (
+              <button key={value} className={`chip ${source === value ? "active" : ""}`} onClick={() => setSource(value)}>{label}</button>
+            ))}
+          </div>
+        </div>
+      ) : null}
       {range === "custom" ? (
         <div className="chip-row" style={{ marginTop: 8 }}>
           <input className="field" type="date" value={start} onChange={(e) => setStart(e.target.value)} />
           <input className="field" type="date" value={end} onChange={(e) => setEnd(e.target.value)} />
-          <button className="btn secondary" onClick={() => load("custom")}>Apply</button>
+          <button className="btn secondary" onClick={() => load("custom").catch((error: unknown) => setLoadError(error instanceof Error ? error.message : "Could not load the dashboard."))}>Apply</button>
         </div>
       ) : null}
+      <p className="muted">
+        Singles only · Shopify sales updated {data.attention?.salesSyncedAt ? `${new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(data.attention.salesSyncedAt))} ET` : "not yet"}
+        {loadedAt ? ` · figures from ${new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }).format(new Date(loadedAt))} ET` : ""}
+      </p>
+      <button className="btn secondary" onClick={() => load().catch((error: unknown) => setLoadError(error instanceof Error ? error.message : "Could not load the dashboard."))}>Refresh</button>
+      {loadError ? <p className="warn-text">{loadError} <button className="btn secondary" onClick={() => load().catch(() => undefined)}>Retry</button></p> : null}
+      {range !== "all" && (data.previous.combined.bought > 0 || data.previous.combined.sold > 0 || data.previous.combined.revenue > 0) ? (
+        <p className="muted">Vs prior profit {formatMoney(delta)}</p>
+      ) : null}
 
-      <h3>Period rollup vs previous period</h3>
-      <div className="price-sync-counts">
-        <span>Bought {data.current.combined.bought}</span>
-        <span>Spent {formatMoney(data.current.combined.spent)}</span>
-        <span>Revenue {formatMoney(data.current.combined.revenue)}</span>
-        <span>Profit {formatMoney(data.current.combined.profit)}</span>
-        <span>Margin {data.current.combined.margin}%</span>
-        <span>Sell-through {data.current.combined.sellThrough}%</span>
-        <span>Vs prior {formatMoney(delta)}</span>
+      <h3>Sales and profit</h3>
+      <div className="chip-row">
+        <button className={`chip ${chartMode === "sales" ? "active" : ""}`} onClick={() => setChartMode("sales")}>Sales</button>
+        <button className={`chip ${chartMode === "profit" ? "active" : ""}`} onClick={() => setChartMode("profit")}>Profit</button>
+      </div>
+      {(data.chart ?? []).length === 0 ? (
+        <p className="muted">
+          {range === "today" ? "No sales yet today" : "No sales in this range"}
+          {range === "today" ? <> <button className="btn secondary" onClick={() => setRange("7d")}>Show 7 days</button></> : null}
+        </p>
+      ) : (
+        <SalesChart points={data.chart ?? []} mode={chartMode} tip={chartTip} onTip={setChartTip} />
+      )}
+
+      <h3>Needs attention</h3>
+      {(data.attention?.readyCount || data.attention?.dueCount || data.attention?.salesError || data.attention?.priceError || data.needsAttention.quotes.length) ? (
+        <div className="attention-list">
+          {data.attention?.readyCount ? (
+            <button type="button" className="card-row" onClick={() => document.getElementById("tcg-pull-list")?.scrollIntoView({ behavior: "smooth" })}>
+              <span>Ready for TCGplayer · {data.attention.readyCount}</span>
+              <span className="money">{formatMoney(data.attention.readyValue)}</span>
+            </button>
+          ) : null}
+          {data.attention?.dueCount ? (
+            <button type="button" className="card-row" onClick={() => document.getElementById("tcg-pull-list")?.scrollIntoView({ behavior: "smooth" })}>
+              <span>Due in the next 3 days · {data.attention.dueCount}</span>
+              <span className="money">{formatMoney(data.attention.dueValue)}</span>
+            </button>
+          ) : null}
+          {data.attention?.salesError ? <p className="warn-text">Sales sync: {data.attention.salesError}</p> : null}
+          {data.attention?.priceError ? <p className="warn-text">{data.attention.priceError}</p> : null}
+          {data.needsAttention.quotes.length ? <p className="muted">Open quotes: {data.needsAttention.quotes.join(", ")}</p> : null}
+        </div>
+      ) : (
+        <p className="muted">Nothing needs attention{data.attention?.nextDueAt ? ` · next card due ${new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric" }).format(new Date(data.attention.nextDueAt))}` : ""}</p>
+      )}
+      <h3>Aging</h3>
+      <p className="muted">Age counts from the purchase date.</p>
+      <div className="aging-chart">
+        {Object.entries(data.aging).map(([key, value]) => {
+          const max = Math.max(1, ...Object.values(data.aging));
+          return (
+            <div className="aging-row" key={key}>
+              <span>{key}d</span>
+              <span className="aging-fill" style={{ width: `${Math.round((value / max) * 100)}%` }} />
+              <span className="money">{value} · {formatMoney(data.agingValue?.[key] ?? 0)}</span>
+            </div>
+          );
+        })}
       </div>
       {(["singles", "sealed", "accessories"] as const).map((key) => (
         <div className="card-row" key={key}>
@@ -206,10 +362,6 @@ export function DashboardPanel() {
         </table>
       </div>
 
-      <h3>Aging</h3>
-      <div className="aging-bar">
-        {Object.entries(data.aging).map(([key, value]) => <span key={key}>{key}d · {value}</span>)}
-      </div>
       <h3>Top Movers</h3>
       {(data.topMovers ?? []).map((item) => (
         <div className="card-row" key={item.id}><span>{item.name}</span><span className="money">{item.delta >= 0 ? "+" : ""}{formatMoney(item.delta)} ({item.pct}%)</span></div>
@@ -227,7 +379,7 @@ export function DashboardPanel() {
         </div>
       ))}
 
-      <section className="panel handoff-panel">
+      <section className="panel handoff-panel" id="tcg-pull-list">
         <div className="quote-head">
           <h3 style={{ margin: 0 }}>21+ Day Stale Singles → TCGplayer Handoff</h3>
           <div className="chip-row">

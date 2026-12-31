@@ -910,6 +910,21 @@ button { cursor: pointer; }
   .inventory-cards { display: none; }
 }
 
+.glance-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.glance-tile { display: grid; gap: 4px; text-align: left; padding: 14px; border: 1px solid var(--brass-line); border-radius: 14px; background: var(--card); color: var(--parchment); }
+.glance-tile strong { font-size: 1.6rem; font-variant-numeric: tabular-nums; }
+.right-now { margin-top: 10px; }
+.glance-filters, .filters-panel, .dashboard-panel { max-width: 100%; overflow-x: hidden; }
+.sales-chart { margin-top: 8px; }
+.sales-chart svg { width: 100%; height: auto; }
+.aging-chart { display: grid; gap: 6px; margin-top: 8px; }
+.aging-row { display: grid; grid-template-columns: 64px 1fr auto; gap: 8px; align-items: center; }
+.aging-fill { display: block; height: 10px; background: var(--brass); border-radius: 99px; }
+.attention-list .card-row { width: 100%; background: transparent; color: inherit; border: 0; }
+@media (min-width: 800px) {
+  .glance-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
 .agreement {
   background: white;
   color: #17242c;

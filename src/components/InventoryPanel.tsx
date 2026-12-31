@@ -70,12 +70,12 @@ function categoryMatch(item: StockItem, category: string): boolean {
   return item.category === "single";
 }
 
-export function InventoryPanel({ quoteFilter }: { quoteFilter?: string }) {
+export function InventoryPanel({ quoteFilter, initialStatus = "in_stock" }: { quoteFilter?: string; initialStatus?: string }) {
   const [items, setItems] = useState<StockItem[]>([]);
   const [query, setQuery] = useState(quoteFilter ?? "");
   const [game, setGame] = useState("ALL");
   const [category, setCategory] = useState("ALL");
-  const [status, setStatus] = useState("in_stock");
+  const [status, setStatus] = useState(initialStatus);
   const [aging, setAging] = useState<AgingFilter>("all");
   const [selected, setSelected] = useState<string[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);

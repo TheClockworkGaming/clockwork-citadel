@@ -26,7 +26,7 @@ export async function listStaleSingles(days: number, minPrice: number): Promise<
       condition: item.condition,
       qty: item.qty,
       barcode: item.barcode,
-      daysListed: Math.floor((Date.now() - new Date(item.listedAt || item.intakeAt).getTime()) / 86_400_000),
+      daysListed: Math.floor((Date.now() - new Date(item.intakeAt).getTime()) / 86_400_000),
       listPrice: item.currentMarket || item.buyMarket,
       costPaid: item.costPaid,
       shopifyProductId: item.shopifyProductId,

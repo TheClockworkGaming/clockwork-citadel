@@ -1,4 +1,3 @@
-import { ageDays } from "./inventory-aging";
 import type { StockItem } from "./stock-store";
 
 export const DEFAULT_STALE_DAYS = 21;
@@ -28,9 +27,9 @@ export function isStaleSingle(
 ): boolean {
   if (item.status !== "in_stock") return false;
   if (item.category !== "single") return false;
-  const listed = item.listedAt || item.intakeAt;
   const price = item.currentMarket || item.buyMarket;
-  return ageDays(listed, now) >= days && price >= minPrice;
+  const ageMs = now.getTime() - new Date(item.intakeAt).getTime();
+  return ageMs > days * 86_400_000 && price > minPrice;
 }
 
 export function handoffCsv(items: HandoffItem[], pulledAt: string): string {

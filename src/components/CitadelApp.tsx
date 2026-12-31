@@ -109,6 +109,7 @@ export function CitadelApp() {
   const [syncDetail, setSyncDetail] = useState("");
   const [syncLive, setSyncLive] = useState(false);
   const [inventoryView, setInventoryView] = useState<InventoryView>("stock");
+  const [inventoryStatus, setInventoryStatus] = useState("in_stock");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [dryRun, setDryRun] = useState(false);
   const [quickLog, setQuickLog] = useState(false);
@@ -1053,7 +1054,7 @@ export function CitadelApp() {
                 <button key={id} className={`chip ${inventoryView === id ? "active" : ""}`} onClick={() => setInventoryView(id)}>{label}</button>
               ))}
             </div>
-            {inventoryView === "stock" ? <InventoryPanel /> : null}
+            {inventoryView === "stock" ? <InventoryPanel initialStatus={inventoryStatus} /> : null}
             {inventoryView === "receiving" ? <ReceivingPanel /> : null}
             {inventoryView === "prices" ? <PriceSyncPanel /> : null}
             {inventoryView === "history" ? (
@@ -1127,7 +1128,12 @@ export function CitadelApp() {
             ) : null}
           </>
         ) : null}
-        {tab === "dashboard" ? <DashboardPanel /> : null}
+        {tab === "dashboard" ? (
+          <DashboardPanel
+            onOpenSold={() => { setInventoryStatus("sold"); setInventoryView("stock"); setTab("inventory"); }}
+            onOpenStock={() => { setInventoryStatus("in_stock"); setInventoryView("stock"); setTab("inventory"); }}
+          />
+        ) : null}
 
         {settingsOpen ? (
           <div className="modal-backdrop no-print" onClick={() => setSettingsOpen(false)}>

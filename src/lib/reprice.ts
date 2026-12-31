@@ -90,6 +90,13 @@ type RunRow = {
 
 const runLock = globalThis as unknown as { citadelRepriceRunning?: boolean };
 
+export class PriceSyncBusyError extends Error {
+  constructor() {
+    super("A price sync is already running.");
+    this.name = "PriceSyncBusyError";
+  }
+}
+
 function parseJson<T>(value: T | string): T {
   return typeof value === "string" ? (JSON.parse(value) as T) : value;
 }
@@ -119,7 +126,8 @@ export function normalizeRunCounts(run: PriceSyncRun): PriceSyncRun {
   if (updatedCount > run.updatedCount) {
     unchangedCount = Math.max(0, run.unchangedCount - (updatedCount - run.updatedCount));
   }
-  const namedErrors = errors.map((error) => error);
+  const namedErrors = errors.filter((error) => !error.message.startsWith("Skipped:"));
+  const skipNotes = errors.filter((error) => error.message.startsWith("Skipped:"));
   const errorCount = Math.max(run.errorCount, namedErrors.length);
   const accounted = updatedCount + unchangedCount + run.skippedOutOfStockCount + errorCount;
   const missing = Math.max(0, run.checkedCount - accounted);
@@ -127,14 +135,17 @@ export function normalizeRunCounts(run: PriceSyncRun): PriceSyncRun {
   return {
     ...run,
     changes,
-    errors: missing
-      ? [...namedErrors, {
-          title: "Price sync",
-          message: missingTitle
-            ? `${missingTitle} had no Shopify variant to reprice.`
-            : `${missing} checked item${missing === 1 ? "" : "s"} had no Shopify variant to reprice. The card name was not stored on that run.`,
-        }]
-      : namedErrors,
+    errors: [
+      ...(missing
+        ? [...namedErrors, {
+            title: "Price sync",
+            message: missingTitle
+              ? `${missingTitle} had no Shopify variant to reprice.`
+              : `${missing} checked item${missing === 1 ? "" : "s"} had no Shopify variant to reprice. The card name was not stored on that run.`,
+          }]
+        : namedErrors),
+      ...skipNotes,
+    ],
     updatedCount,
     unchangedCount,
     errorCount: errorCount + missing,
@@ -251,7 +262,8 @@ export async function savePriceSyncRun(run: PriceSyncRun): Promise<void> {
       skipped_out_of_stock_count = excluded.skipped_out_of_stock_count,
       error_count = excluded.error_count,
       changes = excluded.changes,
-      errors = excluded.errors`,
+      errors = excluded.errors
+    where price_sync_runs.checked_count <= excluded.checked_count`,
     [
       run.id,
       run.startedAt,
@@ -458,7 +470,7 @@ export async function runPriceSyncChunk(
 
 async function runPriceSyncInternal(trigger: PriceSyncTrigger, deps: RepriceDeps, existing: PriceSyncRun | null): Promise<PriceSyncRun> {
   if (runLock.citadelRepriceRunning) {
-    throw new Error("A price sync is already running.");
+    throw new PriceSyncBusyError();
   }
   runLock.citadelRepriceRunning = true;
   const started = deps.now?.() ?? new Date();
@@ -499,6 +511,10 @@ async function runPriceSyncInternal(trigger: PriceSyncTrigger, deps: RepriceDeps
       }
       if (state.inventoryQuantity === null || state.inventoryQuantity <= 0) {
         run.skippedOutOfStockCount += 1;
+        run.errors.push({
+          title: item.title || item.name || "Price sync",
+          message: "Skipped: Shopify quantity is 0. Price was left unchanged.",
+        });
         return;
       }
       if (!item.finish || !item.condition) {

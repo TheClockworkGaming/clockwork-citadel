@@ -143,6 +143,9 @@ export function PriceSyncPanel() {
         <span>Updated {latest?.updatedCount ?? 0}</span>
         <span>Unchanged {latest?.unchangedCount ?? 0}</span>
         <span>Skipped {latest?.skippedOutOfStockCount ?? 0}</span>
+        {(latest?.errors ?? []).filter((entry) => entry.message.startsWith("Skipped:")).map((entry) => (
+          <span key={`${entry.title}-${entry.message}`}>{entry.title} skipped</span>
+        ))}
         <span>Errors {latest?.errorCount ?? 0}</span>
       </div>
       <button className="btn" disabled={busy} onClick={() => syncNow()}>

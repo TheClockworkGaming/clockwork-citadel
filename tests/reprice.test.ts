@@ -79,6 +79,9 @@ describe("Shopify price sync", () => {
     expect(fetched).toBe(0);
     expect(updates).toEqual([]);
     expect(run.skippedOutOfStockCount).toBe(1);
+    expect(run.errors[0]?.title).toBe("Sheoldred, the Apocalypse");
+    expect(run.errors[0]?.message).toContain("Skipped:");
+    expect(run.errorCount).toBe(0);
     expect(run.updatedCount).toBe(0);
     expect(runs).toHaveLength(1);
   });

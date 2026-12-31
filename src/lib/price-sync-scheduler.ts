@@ -6,6 +6,7 @@ import {
   etDateKey,
   etHour,
   listPriceSyncRuns,
+  PriceSyncBusyError,
   runPriceSyncChunk,
   savePriceSyncRun,
   trackedSinglesFromStock,
@@ -95,6 +96,11 @@ async function expireStaleLock(dateEt: string): Promise<void> {
     console.error(`price-sync: leaving ${dateEt} open so the next chunk can resume at ${open[0].cursor}`);
     return;
   }
+  const lease = await sql<{ lease_until: string | Date | null }>(
+    "select lease_until from price_sync_progress where sync_date_et = $1",
+    [dateEt],
+  ).catch(() => []);
+  if (lease[0]?.lease_until && new Date(lease[0].lease_until).getTime() > Date.now()) return;
   const progress = await sql<{ last_error: string | null; run: { errors?: Array<{ title?: string; message?: string }> } | string }>(
     "select last_error, run from price_sync_progress where sync_date_et = $1",
     [dateEt],
@@ -183,14 +189,57 @@ async function advanceAutoPriceSync(dateEt: string): Promise<{ run: PriceSyncRun
   }>("select run_id, cursor, attempts, tracked, run from price_sync_progress where sync_date_et = $1", [dateEt]);
   const started = new Date();
   let tracked = existing[0] ? (typeof existing[0].tracked === "string" ? JSON.parse(existing[0].tracked) as TrackedSingle[] : existing[0].tracked) : [];
-  let cursor = existing[0]?.cursor ?? 0;
+  let cursor = Number(existing[0]?.cursor ?? 0);
   const attempts = existing[0]?.attempts ?? 0;
   let run = existing[0] ? (typeof existing[0].run === "string" ? JSON.parse(existing[0].run) as PriceSyncRun : existing[0].run) : null;
+  if (run && !run.id) run = null;
   if (!existing[0]) {
     tracked = trackedSinglesFromStock(await listStock());
     run = null;
     cursor = 0;
+    await sql(
+      `insert into price_sync_progress (sync_date_et, run_id, cursor, attempts, tracked, run, updated_at)
+       values ($1, $2, 0, 0, $3::jsonb, '{}'::jsonb, now())
+       on conflict (sync_date_et) do nothing`,
+      [dateEt, `reprice-${started.getTime().toString(36)}`, JSON.stringify(tracked)],
+    );
+  } else {
+    const known = new Set(tracked.map((item) => item.variantId || item.productId));
+    for (const item of trackedSinglesFromStock(await listStock())) {
+      const key = item.variantId || item.productId;
+      if (!known.has(key)) {
+        tracked.push(item);
+        known.add(key);
+      }
+    }
   }
+  const owner = `chunk-${started.getTime().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const claimed = await sql<{ cursor: number }>(
+    `update price_sync_progress
+     set lease_until = now() + interval '3 minutes', lease_owner = $2, tracked = $3::jsonb, updated_at = now()
+     where sync_date_et = $1
+       and (lease_until is null or lease_until < now())
+     returning cursor`,
+    [dateEt, owner, JSON.stringify(tracked)],
+  );
+  if (!claimed[0]) {
+    const current = run ?? {
+      id: existing[0]?.run_id ?? `reprice-${started.getTime().toString(36)}`,
+      startedAt: started.toISOString(),
+      finishedAt: null,
+      trigger: "auto" as const,
+      status: "partial" as const,
+      checkedCount: cursor,
+      updatedCount: 0,
+      unchangedCount: 0,
+      skippedOutOfStockCount: 0,
+      errorCount: 0,
+      changes: [],
+      errors: [],
+    };
+    return { run: current, done: false };
+  }
+  cursor = Number(claimed[0].cursor ?? cursor);
   if (attempts >= MAX_CHUNK_ATTEMPTS) {
     const failed = run ?? {
       id: `reprice-${started.getTime().toString(36)}`,
@@ -209,6 +258,10 @@ async function advanceAutoPriceSync(dateEt: string): Promise<{ run: PriceSyncRun
     failed.status = "failed";
     failed.finishedAt = new Date().toISOString();
     await savePriceSyncRun(failed);
+    await sql(
+      "update price_sync_progress set lease_until = null, lease_owner = null where sync_date_et = $1 and lease_owner = $2",
+      [dateEt, owner],
+    );
     return { run: failed, done: true };
   }
   console.error(`price-sync: chunk ${cursor} of ${tracked.length} for ${dateEt}`);
@@ -219,13 +272,18 @@ async function advanceAutoPriceSync(dateEt: string): Promise<{ run: PriceSyncRun
       next.run.finishedAt = null;
       await savePriceSyncRun(next.run);
     }
-    await sql(
-      `insert into price_sync_progress (sync_date_et, run_id, cursor, attempts, tracked, run, last_error, updated_at)
-       values ($1, $2, $3, $4, $5::jsonb, $6::jsonb, null, now())
-       on conflict (sync_date_et) do update set
-         cursor = excluded.cursor, attempts = excluded.attempts, tracked = excluded.tracked, run = excluded.run, last_error = null, updated_at = now()`,
-      [dateEt, next.run.id, next.cursor, attempts, JSON.stringify(tracked), JSON.stringify(next.run)],
+    const saved = await sql<{ cursor: number }>(
+      `update price_sync_progress
+       set run_id = $2, cursor = $3, attempts = $4, tracked = $5::jsonb, run = $6::jsonb,
+           last_error = null, lease_until = null, lease_owner = null, updated_at = now()
+       where sync_date_et = $1 and cursor = $7 and lease_owner = $8
+       returning cursor`,
+      [dateEt, next.run.id, next.cursor, attempts, JSON.stringify(tracked), JSON.stringify(next.run), cursor, owner],
     );
+    if (!saved[0]) {
+      console.error(`price-sync: ignored a stale chunk write at cursor ${cursor} for ${dateEt}`);
+      return { run: next.run, done: false };
+    }
     await sql("update price_sync_daily_locks set heartbeat_at = now() where sync_date_et = $1", [dateEt]);
     if (next.done) {
       next.run.finishedAt = new Date().toISOString();
@@ -233,9 +291,34 @@ async function advanceAutoPriceSync(dateEt: string): Promise<{ run: PriceSyncRun
     }
     return next;
   } catch (error) {
+    if (error instanceof PriceSyncBusyError) {
+      await sql(
+        "update price_sync_progress set lease_until = null, lease_owner = null where sync_date_et = $1 and lease_owner = $2",
+        [dateEt, owner],
+      ).catch(() => undefined);
+      const current = run ?? {
+        id: `reprice-${started.getTime().toString(36)}`,
+        startedAt: started.toISOString(),
+        finishedAt: null,
+        trigger: "auto" as const,
+        status: "partial" as const,
+        checkedCount: cursor,
+        updatedCount: 0,
+        unchangedCount: 0,
+        skippedOutOfStockCount: 0,
+        errorCount: 0,
+        changes: [],
+        errors: [],
+      };
+      return { run: current, done: false };
+    }
     const message = error instanceof Error ? error.message : "Price sync chunk failed";
     const card = tracked[cursor]?.title || tracked[cursor]?.name || "Price sync";
     console.error(`price-sync: chunk failed on ${card}: ${message}`);
+    await sql(
+      "update price_sync_progress set lease_until = null, lease_owner = null where sync_date_et = $1 and lease_owner = $2",
+      [dateEt, owner],
+    ).catch(() => undefined);
     await sql(
       `insert into price_sync_progress (sync_date_et, run_id, cursor, attempts, tracked, run, last_error, updated_at)
        values ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, now())
@@ -351,7 +434,10 @@ export async function dailyAutoSyncStatus(now = new Date()): Promise<{
       lock?.status === "running" &&
       Date.now() - new Date(lock.started_at).getTime() < STALE_RUNNING_MS &&
       Date.now() - new Date(lock.heartbeat_at ?? lock.started_at).getTime() < STALE_HEARTBEAT_MS,
-    skipReason: laterSuccess || latest?.status === "ok" ? null : lock?.reason ?? null,
+    skipReason:
+      laterSuccess || latest?.status === "ok" || (lock?.reason ?? "").includes("already running")
+        ? null
+        : lock?.reason ?? null,
   };
 }
 

@@ -7,9 +7,9 @@ import { formatSyncBadge } from "../src/lib/sync-badge";
 
 describe("clockwork core", () => {
   it("exposes the v1.2 build badge", () => {
-    expect(BUILD_VERSION).toBe("v1.6.9");
-    expect(BUILD_TITLE).toBe("Chunked Price Sync");
-    expect(BUILD_BADGE).toBe("v1.6.9 · Chunked Price Sync");
+    expect(BUILD_VERSION).toBe("v1.6.10");
+    expect(BUILD_TITLE).toBe("Steady Price Chunks");
+    expect(BUILD_BADGE).toBe("v1.6.10 · Steady Price Chunks");
   });
 
   it("isolates quote, DYMO, and pull-list prints through a body portal", () => {

@@ -4,7 +4,8 @@ import { realizedProfit } from "./inventory-aging";
 import { shopifyGraphql, shopifyMode } from "./shopify";
 import { listStock, type StockItem } from "./stock-store";
 
-export const SALES_BACKFILL_START = "2026-12-31T05:00:00.000Z";
+export const SALES_BACKFILL_START = "2026-12-31";
+export const SALES_ORDER_QUERY = "created_at:>=2026-12-31";
 
 export type ShopifySaleLine = {
   orderId: string;
@@ -27,6 +28,7 @@ export type SalesSyncReport = {
   lastSyncedAt: string | null;
   matched: Array<{ orderName: string; title: string; quantity: number; unitPrice: number; stockIds: string[] }>;
   unmatched: Array<{ orderName: string; title: string; quantity: number; note: string }>;
+  lastError: string | null;
 };
 
 type SaleLineRow = {
@@ -251,8 +253,8 @@ export async function applyShopifySaleLines(lines: ShopifySaleLine[], stock?: St
 
 export async function readSalesSyncReport(): Promise<SalesSyncReport> {
   const [state, lines] = await Promise.all([
-    sql<{ last_order_name: string | null; last_order_id: string | null; last_synced_at: string | Date | null }>(
-      "select last_order_name, last_order_id, last_synced_at from shopify_sales_sync where id = 'latest'",
+    sql<{ last_order_name: string | null; last_order_id: string | null; last_synced_at: string | Date | null; last_error: string | null }>(
+      "select last_order_name, last_order_id, last_synced_at, last_error from shopify_sales_sync where id = 'latest'",
     ).catch(() => []),
     sql<SaleLineRow & { sold_at: string | Date }>(
       "select order_id, line_id, order_name, status, stock_ids, title, quantity, unit_price, sold_at from shopify_sale_lines order by sold_at desc",
@@ -262,6 +264,7 @@ export async function readSalesSyncReport(): Promise<SalesSyncReport> {
     lastOrderName: state[0]?.last_order_name ?? null,
     lastOrderId: state[0]?.last_order_id ?? null,
     lastSyncedAt: state[0]?.last_synced_at ? new Date(state[0].last_synced_at).toISOString() : null,
+    lastError: state[0]?.last_error ?? null,
     matched: lines
       .filter((line) => line.status === "matched" || line.status === "partial")
       .map((line) => ({
@@ -293,7 +296,7 @@ export async function fetchShopifySaleLines(since = SALES_BACKFILL_START): Promi
     const json = (await shopifyGraphql(ORDERS_QUERY, {
       first: 50,
       after,
-      query: `created_at:>='${since}'`,
+      query: since === SALES_BACKFILL_START ? SALES_ORDER_QUERY : `created_at:>=${since}`,
     })) as {
       data?: {
         orders?: {
@@ -353,25 +356,86 @@ export async function fetchShopifySaleLines(since = SALES_BACKFILL_START): Promi
 
 const syncLock = globalThis as unknown as { citadelSalesSyncRunning?: boolean };
 
+async function saveSalesState(input: {
+  lastOrderName: string | null;
+  lastOrderId: string | null;
+  unmatched: SalesSyncReport["unmatched"];
+  lastError: string | null;
+  cursor: number;
+}): Promise<void> {
+  await sql(
+    `insert into shopify_sales_sync (id, last_order_name, last_order_id, last_synced_at, unmatched, last_error, cursor_line, lease_until)
+     values ('latest', $1, $2, now(), $3::jsonb, $4, $5, null)
+     on conflict (id) do update set
+       last_order_name = excluded.last_order_name,
+       last_order_id = excluded.last_order_id,
+       last_synced_at = excluded.last_synced_at,
+       unmatched = excluded.unmatched,
+       last_error = excluded.last_error,
+       cursor_line = excluded.cursor_line,
+       lease_until = null`,
+    [input.lastOrderName, input.lastOrderId, JSON.stringify(input.unmatched), input.lastError, input.cursor],
+  );
+}
+
+export function salesSyncFailureMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : "Sales sync failed";
+  if (/access denied|not approved|read_orders|permission/i.test(message)) {
+    return `${message} Add the read_orders scope on the Citadel Shopify app: Shopify Admin → Settings → Apps and sales channels → Develop apps → Citadel → Configuration → Admin API integration.`;
+  }
+  return message;
+}
+
 export async function syncShopifySales(): Promise<SalesSyncReport> {
   if (syncLock.citadelSalesSyncRunning) return readSalesSyncReport();
   syncLock.citadelSalesSyncRunning = true;
   try {
-    if (shopifyMode() !== "live") return readSalesSyncReport();
-    const lines = await fetchShopifySaleLines();
-    const report = await applyShopifySaleLines(lines);
-    const last = [...lines].sort((a, b) => a.soldAt.localeCompare(b.soldAt)).at(-1);
-    await sql(
-      `insert into shopify_sales_sync (id, last_order_name, last_order_id, last_synced_at, unmatched)
-       values ('latest', $1, $2, now(), $3::jsonb)
-       on conflict (id) do update set
-         last_order_name = excluded.last_order_name,
-         last_order_id = excluded.last_order_id,
-         last_synced_at = excluded.last_synced_at,
-         unmatched = excluded.unmatched`,
-      [last?.orderName ?? report.lastOrderName, last?.orderId ?? report.lastOrderId, JSON.stringify(report.unmatched)],
+    if (shopifyMode() !== "live") {
+      await saveSalesState({
+        lastOrderName: null,
+        lastOrderId: null,
+        unmatched: [],
+        lastError: "Shopify credentials are not configured on this server.",
+        cursor: 0,
+      }).catch(() => undefined);
+      return readSalesSyncReport();
+    }
+    const claimed = await sql<{ cursor_line: number }>(
+      `insert into shopify_sales_sync (id, cursor_line, lease_until)
+       values ('latest', 0, now() + interval '30 seconds')
+       on conflict (id) do update set lease_until = now() + interval '30 seconds'
+       where shopify_sales_sync.lease_until is null or shopify_sales_sync.lease_until < now()
+       returning cursor_line`,
     );
-    console.error(`sales-sync: synced ${lines.length} lines; last ${last?.orderName ?? "none"}; unmatched ${report.unmatched.length}`);
+    if (!claimed[0]) return readSalesSyncReport();
+    const lines = await fetchShopifySaleLines();
+    const cursor = Number(claimed[0].cursor_line ?? 0);
+    const chunk = lines.slice(cursor, cursor + 8);
+    await applyShopifySaleLines(chunk);
+    const next = cursor + chunk.length;
+    const done = next >= lines.length;
+    const report = await readSalesSyncReport();
+    const last = [...lines].sort((a, b) => a.soldAt.localeCompare(b.soldAt)).at(-1);
+    await saveSalesState({
+      lastOrderName: done ? last?.orderName ?? null : report.lastOrderName,
+      lastOrderId: done ? last?.orderId ?? null : report.lastOrderId,
+      unmatched: report.unmatched,
+      lastError: lines.length === 0 ? "Shopify returned no orders on or after Dec 31, 2026." : null,
+      cursor: done ? 0 : next,
+    });
+    console.error(`sales-sync: applied ${chunk.length} of ${lines.length} lines; cursor ${done ? 0 : next}`);
+    return readSalesSyncReport();
+  } catch (error) {
+    const message = salesSyncFailureMessage(error);
+    console.error(`sales-sync: ${message}`);
+    const previous = await readSalesSyncReport().catch(() => null);
+    await saveSalesState({
+      lastOrderName: previous?.lastOrderName ?? null,
+      lastOrderId: previous?.lastOrderId ?? null,
+      unmatched: previous?.unmatched ?? [],
+      lastError: message,
+      cursor: 0,
+    }).catch(() => undefined);
     return readSalesSyncReport();
   } finally {
     syncLock.citadelSalesSyncRunning = false;

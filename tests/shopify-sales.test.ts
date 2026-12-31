@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { sql } from "../src/lib/db";
-import { applyShopifySaleLines, fifoRows, lineMatchesStock, type ShopifySaleLine } from "../src/lib/shopify-sales";
+import { applyShopifySaleLines, fifoRows, lineMatchesStock, salesSyncFailureMessage, SALES_ORDER_QUERY, type ShopifySaleLine } from "../src/lib/shopify-sales";
 import { listStock, type StockItem } from "../src/lib/stock-store";
 
 function stock(overrides: Partial<StockItem>): StockItem {
@@ -63,6 +63,11 @@ function line(overrides: Partial<ShopifySaleLine> = {}): ShopifySaleLine {
 }
 
 describe("Shopify sales sync", () => {
+  it("keeps the Dec 31 order filter and names a missing orders scope", () => {
+    expect(SALES_ORDER_QUERY).toBe("created_at:>=2026-12-31");
+    expect(salesSyncFailureMessage(new Error("Access denied for orders field."))).toContain("read_orders");
+  });
+
   it("matches SKU, scan code, and alias, oldest row first", () => {
     const older = stock({ id: "old", intakeAt: "2026-12-29T12:00:00.000Z" });
     const newer = stock({ id: "new", intakeAt: "2026-12-31T12:00:00.000Z", scanCode: "10000080" });

@@ -44,6 +44,7 @@ type PriceSyncStatus = {
     lastOrderName: string | null;
     lastSyncedAt: string | null;
     unmatched: Array<{ orderName: string; title: string; note: string }>;
+    lastError: string | null;
   } | null;
   autoSync?: {
     label: string;
@@ -145,6 +146,7 @@ export function PriceSyncPanel() {
         {(status.salesSync?.unmatched ?? []).length
           ? ` · unmatched: ${(status.salesSync?.unmatched ?? []).map((line) => `${line.orderName} ${line.title} (${line.note})`).join("; ")}`
           : " · no unmatched lines"}
+        {status.salesSync?.lastError ? ` · ${status.salesSync.lastError}` : ""}
       </p>
       <p className="muted">
         Last sync {latest ? `${formatEt(latest.finishedAt ?? latest.startedAt)} ET` : "Never"}

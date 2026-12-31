@@ -92,6 +92,36 @@ describe("scannable labels", () => {
     expect(listed.some((item) => item.scanCode === first.scanCode)).toBe(true);
     expect(await citadelAvailableQty({ barcode: first.scanCode, name: first.name, finish: first.finish, condition: first.condition })).toBe(1);
     expect(await citadelAvailableQty({ barcode: first.barcode, name: first.name, finish: first.finish, condition: first.condition })).toBe(1);
+    const restock = await insertStock({
+      name: "Scan One",
+      prefix: "MTG",
+      category: "single",
+      qty: 1,
+      condition: "NM",
+      finish: "Normal",
+      setName: "Test",
+      number: "1",
+      barcode: "CW-MTG-SCAN1-NORMAL",
+      buyMarket: 4,
+      costPaid: 1,
+      currentMarket: 4,
+    });
+    expect(restock.scanCode).toBe(first.scanCode);
+    const otherCondition = await insertStock({
+      name: "Scan One",
+      prefix: "MTG",
+      category: "single",
+      qty: 1,
+      condition: "LP",
+      finish: "Normal",
+      setName: "Test",
+      number: "1",
+      barcode: "CW-MTG-SCAN1-NORMAL",
+      buyMarket: 4,
+      costPaid: 1,
+      currentMarket: 4,
+    });
+    expect(otherCondition.scanCode).not.toBe(first.scanCode);
   });
 
   it("writes the numeric scan code into the Shopify variant barcode field", () => {

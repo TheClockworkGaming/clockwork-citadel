@@ -122,9 +122,11 @@ async function processJob(job: PublishJob, lookup?: { productId?: string; varian
       return;
     }
     const stockRows = await listStockByBuy(buy.id);
-    const scanBarcodes = stockRows
+    const lineCodes = stockRows
       .filter((item) => item.sourceLineKey === line.id && item.scanCode)
       .map((item) => item.scanCode);
+    const { aliasesForScanCode } = await import("./scan-code");
+    const scanBarcodes = [...new Set((await Promise.all(lineCodes.map(async (code) => [code, ...(await aliasesForScanCode(code))]))).flat())];
     const published = await publishLineToShopify({
       variant,
       condition: line.condition as Condition,

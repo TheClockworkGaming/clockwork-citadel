@@ -25,6 +25,7 @@ type StockItem = {
   number: string;
   barcode: string;
   scanCode?: string;
+  scanAliases?: string[];
   buyMarket: number;
   costPaid: number;
   currentMarket: number;
@@ -95,7 +96,7 @@ export function InventoryPanel({ quoteFilter }: { quoteFilter?: string }) {
     return items
       .filter((item) => (game === "ALL" || item.prefix === game) && categoryMatch(item, category) && item.status === status)
       .filter((item) => matchesAging(item.intakeAt, aging))
-      .filter((item) => !q || [item.name, item.setName, item.number, item.barcode, item.scanCode ?? "", skuForStockItem(item), item.sourceQuoteNumber ?? "", sourceBadge(item.sourceType, item.sourceQuoteNumber)].join(" ").toLowerCase().includes(q));
+      .filter((item) => !q || [item.name, item.setName, item.number, item.barcode, item.scanCode ?? "", (item.scanAliases ?? []).join(" "), skuForStockItem(item), item.sourceQuoteNumber ?? "", sourceBadge(item.sourceType, item.sourceQuoteNumber)].join(" ").toLowerCase().includes(q));
   }, [items, game, category, status, aging, query]);
 
   const openIndex = visible.findIndex((item) => item.id === openId);

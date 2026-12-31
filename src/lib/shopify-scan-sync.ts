@@ -1,7 +1,7 @@
 import { getDryRun } from "./app-settings";
 import { skuForStockItem } from "./catalog-ids";
 import { sql } from "./db";
-import { backfillScanCodes } from "./scan-code";
+import { aliasesForScanCode, backfillScanCodes } from "./scan-code";
 import { FIND_VARIANT_QUERY, shopifyGraphql, shopifyMode } from "./shopify";
 
 export type ScanSyncItem = {
@@ -150,7 +150,9 @@ export async function syncScanBarcodesToShopify(): Promise<ScanSyncReport> {
   }
 
   for (const group of groups.values()) {
-    const wanted = [...new Set(group.rows.map((row) => row.scan_code))];
+    const canonical = [...new Set(group.rows.map((row) => row.scan_code))];
+    const aliases = (await Promise.all(canonical.map((code) => aliasesForScanCode(code)))).flat();
+    const wanted = [...new Set([...canonical, ...aliases])];
     try {
       const before = await readVariant(group.variantId);
       const already = Boolean(before && wanted.every((code) => before.barcodes.includes(code)) && before.barcodes.every((value) => wanted.includes(value)));

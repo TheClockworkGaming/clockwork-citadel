@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { PrintPortal } from "@/components/PrintPortal";
 import { formatMoney } from "@/lib/money";
@@ -85,37 +85,61 @@ function SalesChart({
   const rawMax = Math.max(1, ...points.flatMap((point) => [Math.abs(point.sales), Math.abs(point.profit)]));
   const step = rawMax <= 100 ? 25 : rawMax <= 300 ? 50 : rawMax <= 1000 ? 250 : 500;
   const max = Math.ceil(rawMax / step) * step;
-  const width = 720;
-  const height = 260;
-  const left = 58;
-  const rightPad = 16;
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 720, phone: false });
+  useEffect(() => {
+    const node = wrapRef.current;
+    if (!node) return;
+    const update = () => {
+      setSize({
+        width: Math.max(280, Math.round(node.clientWidth)),
+        phone: window.innerWidth < 600,
+      });
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    window.addEventListener("resize", update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+  const phone = size.phone;
+  const width = size.width;
+  const height = phone ? 260 : 280;
+  const left = phone ? 48 : 58;
+  const rightPad = 12;
+  const top = 16;
+  const plot = height - top - 36;
   const gap = 10;
   const slot = Math.max(18, (width - left - rightPad) / Math.max(1, points.length));
   const bar = Math.max(6, (slot - gap) / 2);
   const ticks = [0, step, step * 2, max].filter((value, index, all) => all.indexOf(value) === index && value <= max);
+  const font = phone ? 11 : 12;
   return (
-    <div className="sales-chart">
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Sales and profit chart">
+    <div className="sales-chart" ref={wrapRef}>
+      <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img" aria-label="Sales and profit chart">
         {ticks.map((tick) => {
-          const y = height - 28 - (tick / max) * 140;
+          const y = height - 36 - (tick / max) * plot;
           return (
             <g key={tick}>
               <line x1={left} x2={width - 4} y1={y} y2={y} stroke="rgba(195,154,80,0.28)" />
-              <text x={2} y={y + 4} fill="#e4ddd0" fontSize="12">${tick}</text>
+              <text x={2} y={y + 4} fill="#e4ddd0" fontSize={font}>${tick}</text>
             </g>
           );
         })}
         {points.map((point, index) => {
-          const salesHeight = Math.max(point.sales ? 2 : 0, (Math.abs(point.sales) / max) * 140);
-          const profitHeight = Math.max(point.profit ? 2 : 0, (Math.abs(point.profit) / max) * 140);
+          const salesHeight = Math.max(point.sales ? 2 : 0, (Math.abs(point.sales) / max) * plot);
+          const profitHeight = Math.max(point.profit ? 2 : 0, (Math.abs(point.profit) / max) * plot);
           const x = left + index * slot;
           const marked = /01-04|01-08|01-09|01-10/.test(point.key);
           return (
             <g key={point.key} onMouseEnter={() => onTip(point)} onClick={() => onTip(point)}>
-              <rect x={x} y={height - 28 - salesHeight} width={bar} height={salesHeight} fill={marked ? "#e0c27a" : "#c39a50"} />
-              <rect x={x + bar + 2} y={height - 28 - profitHeight} width={bar} height={profitHeight} fill="#78e4b0" />
-              {point.sales ? <text x={x} y={height - 32 - salesHeight} fill="#f2efe9" fontSize="12">${point.sales.toFixed(point.sales % 1 ? 2 : 0)}</text> : null}
-              <text className={point.label.endsWith(":00") && Number(point.label.split(":")[0]) % 2 === 1 ? "hour-skip" : undefined} x={x} y={height - 8} fill="#e4ddd0" fontSize="12">{point.label}</text>
+              <rect x={x} y={height - 36 - salesHeight} width={bar} height={salesHeight} fill={marked ? "#e0c27a" : "#c39a50"} />
+              <rect x={x + bar + 2} y={height - 36 - profitHeight} width={bar} height={profitHeight} fill="#78e4b0" />
+              {point.sales ? <text x={x} y={Math.max(font + 2, height - 40 - salesHeight)} fill="#f2efe9" fontSize={font}>${point.sales.toFixed(point.sales % 1 ? 2 : 0)}</text> : null}
+              <text className={point.label.endsWith(":00") && Number(point.label.split(":")[0]) % 2 === 1 ? "hour-skip" : undefined} x={x} y={height - 8} fill="#e4ddd0" fontSize={font}>{point.label}</text>
             </g>
           );
         })}
@@ -292,9 +316,9 @@ export function DashboardPanel({ onOpenSold, onOpenStock }: { onOpenSold?: () =>
       <div className="note-row">
         <p className="muted">
           <span className="badge">Singles only</span>
-          {" "}Updated {(loadedAt || data.attention?.salesSyncedAt) ? new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }).format(new Date(loadedAt || data.attention?.salesSyncedAt || "")).replace(" ", "\u00a0") : "not yet"}\u00a0ET
+          {" "}Updated {(loadedAt || data.attention?.salesSyncedAt) ? new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }).format(new Date(loadedAt || data.attention?.salesSyncedAt || "")).replace(" ", "\u00a0") : "not yet"}{"\u00a0"}ET
         </p>
-        <button className="btn secondary" onClick={() => load().catch((error: unknown) => setLoadError(error instanceof Error ? error.message : "Could not load the dashboard."))}>Refresh</button>
+        <button className="btn secondary refresh-btn" onClick={() => load().catch((error: unknown) => setLoadError(error instanceof Error ? error.message : "Could not load the dashboard."))}>Refresh</button>
       </div>
       {loadError ? <p className="warn-text">{loadError} <button className="btn secondary" onClick={() => load().catch(() => undefined)}>Retry</button></p> : null}
       {range !== "all" && data.previous.combined.sold > 0 ? (
@@ -314,6 +338,11 @@ export function DashboardPanel({ onOpenSold, onOpenStock }: { onOpenSold?: () =>
       ) : (
         <SalesChart points={data.chart ?? []} mode={chartMode} tip={chartTip} onTip={setChartTip} />
       )}
+      <h3>Top Sales</h3>
+      {(data.topSales ?? []).length === 0 ? <p className="muted">No sales recorded yet.</p> : null}
+      {(data.topSales ?? []).map((sale) => (
+        <div className="card-row" key={`${sale.stockId}-${sale.salePrice}`}><span>{sale.name}</span><span className="money">{formatMoney(sale.salePrice)}</span></div>
+      ))}
 
       </div>
       <aside className="dashboard-side">
@@ -354,15 +383,10 @@ export function DashboardPanel({ onOpenSold, onOpenStock }: { onOpenSold?: () =>
         })}
         {Object.values(data.aging).some((value) => value === 0) ? <p className="muted">Older buckets: none yet</p> : null}
       </div>
-      <h3>Top Sales</h3>
-      {(data.topSales ?? []).length === 0 ? <p className="muted">No sales recorded yet.</p> : null}
-      {(data.topSales ?? []).map((sale) => (
-        <div className="card-row" key={`${sale.stockId}-${sale.salePrice}`}><span>{sale.name}</span><span className="money">{formatMoney(sale.salePrice)}</span></div>
-      ))}
       <h3>Recent activity</h3>
       {data.recent.map((item) => (
         <div className="card-row" key={item.id}>
-          <span>{item.source}{item.customerName && item.customerName !== "null" && item.customerName !== item.source ? ` · ${item.customerName}` : ""} · {item.itemCount} {item.itemCount === 1 ? "item" : "items"} · {item.payoutType}</span>
+          <span>{item.source}{item.customerName && item.customerName !== "null" && item.customerName !== item.source ? ` · ${item.customerName}` : ""} · <span className="nowrap">{item.itemCount} {item.itemCount === 1 ? "item" : "items"}</span> · {item.payoutType}</span>
           <span className="money">{formatMoney(item.total)}</span>
         </div>
       ))}
@@ -370,7 +394,7 @@ export function DashboardPanel({ onOpenSold, onOpenStock }: { onOpenSold?: () =>
       </div>
       {(["singles", "sealed", "accessories"] as const).map((key) => (
         <div className="card-row" key={key}>
-          <strong>{key}</strong>
+          <strong>{key === "singles" ? "Singles" : key === "sealed" ? "Sealed" : "Accessories"}</strong>
           <span className="money">{data.current.groups[key].bought} · {formatMoney(data.current.groups[key].spent)} · profit {formatMoney(data.current.groups[key].profit)}</span>
         </div>
       ))}

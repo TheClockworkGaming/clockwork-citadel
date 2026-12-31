@@ -14,7 +14,7 @@ export async function GET(request: Request) {
   const { syncShopifySales } = await import("@/lib/shopify-sales");
   const salesSync = await Promise.race([
     syncShopifySales(),
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), 12000)),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 15000)),
   ]).catch(() => null);
   const salesReport = salesSync ?? (await import("@/lib/shopify-sales").then((mod) => mod.readSalesSyncReport()).catch(() => null));
   const previous = await readScanSyncReport();

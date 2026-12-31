@@ -1,5 +1,7 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
+  const { invalidateShopifyToken } = await import("./lib/shopify");
+  invalidateShopifyToken();
   const { startPriceSyncTicker } = await import("./lib/price-sync-ticker");
   startPriceSyncTicker();
   const { maybeRunDailyAutoSync } = await import("./lib/price-sync-scheduler");

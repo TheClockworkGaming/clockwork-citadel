@@ -1,7 +1,7 @@
 import { skuForStockItem } from "./catalog-ids";
 import { sql } from "./db";
 import { realizedProfit } from "./inventory-aging";
-import { shopifyGraphql, shopifyMode } from "./shopify";
+import { shopifyGrantedScopes, shopifyGraphql, shopifyMode } from "./shopify";
 import { listStock, type StockItem } from "./stock-store";
 
 export const SALES_BACKFILL_START = "2026-12-31";
@@ -29,6 +29,7 @@ export type SalesSyncReport = {
   matched: Array<{ orderName: string; title: string; quantity: number; unitPrice: number; stockIds: string[] }>;
   unmatched: Array<{ orderName: string; title: string; quantity: number; note: string }>;
   lastError: string | null;
+  grantedScopes: string[];
 };
 
 type SaleLineRow = {
@@ -265,6 +266,7 @@ export async function readSalesSyncReport(): Promise<SalesSyncReport> {
     lastOrderId: state[0]?.last_order_id ?? null,
     lastSyncedAt: state[0]?.last_synced_at ? new Date(state[0].last_synced_at).toISOString() : null,
     lastError: state[0]?.last_error ?? null,
+    grantedScopes: shopifyGrantedScopes(),
     matched: lines
       .filter((line) => line.status === "matched" || line.status === "partial")
       .map((line) => ({
@@ -354,6 +356,20 @@ export async function fetchShopifySaleLines(since = SALES_BACKFILL_START): Promi
   return lines;
 }
 
+async function readGrantedScopes(): Promise<string[]> {
+  const minted = shopifyGrantedScopes();
+  try {
+    const json = (await shopifyGraphql(
+      "query CitadelGrantedScopes { currentAppInstallation { accessScopes { handle } } }",
+      {},
+    )) as { data?: { currentAppInstallation?: { accessScopes?: Array<{ handle?: string }> } } };
+    const handles = (json.data?.currentAppInstallation?.accessScopes ?? []).map((scope) => scope.handle ?? "").filter(Boolean);
+    return handles.length ? handles : minted;
+  } catch {
+    return minted;
+  }
+}
+
 const syncLock = globalThis as unknown as { citadelSalesSyncRunning?: boolean };
 
 async function saveSalesState(input: {
@@ -381,7 +397,7 @@ async function saveSalesState(input: {
 export function salesSyncFailureMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : "Sales sync failed";
   if (/access denied|not approved|read_orders|permission/i.test(message)) {
-    return `${message} Add the read_orders scope on the Citadel Shopify app: Shopify Admin → Settings → Apps and sales channels → Develop apps → Citadel → Configuration → Admin API integration.`;
+    return "Shopify token lacks read_orders. The app version with read_orders is released in the Dev Dashboard; the store may need to approve the updated app permissions in Shopify Admin → Settings → Apps.";
   }
   return message;
 }
@@ -409,11 +425,15 @@ export async function syncShopifySales(): Promise<SalesSyncReport> {
     );
     if (!claimed[0]) return readSalesSyncReport();
     const lines = await fetchShopifySaleLines();
-    const cursor = Number(claimed[0].cursor_line ?? 0);
-    const chunk = lines.slice(cursor, cursor + 8);
-    await applyShopifySaleLines(chunk);
-    const next = cursor + chunk.length;
-    const done = next >= lines.length;
+    const scopes = await readGrantedScopes();
+    let cursor = Number(claimed[0].cursor_line ?? 0);
+    const deadline = Date.now() + 10000;
+    while (cursor < lines.length && Date.now() < deadline) {
+      const chunk = lines.slice(cursor, cursor + 8);
+      await applyShopifySaleLines(chunk);
+      cursor += chunk.length;
+    }
+    const done = cursor >= lines.length;
     const report = await readSalesSyncReport();
     const last = [...lines].sort((a, b) => a.soldAt.localeCompare(b.soldAt)).at(-1);
     await saveSalesState({
@@ -421,10 +441,10 @@ export async function syncShopifySales(): Promise<SalesSyncReport> {
       lastOrderId: done ? last?.orderId ?? null : report.lastOrderId,
       unmatched: report.unmatched,
       lastError: lines.length === 0 ? "Shopify returned no orders on or after Dec 31, 2026." : null,
-      cursor: done ? 0 : next,
+      cursor: done ? 0 : cursor,
     });
-    console.error(`sales-sync: applied ${chunk.length} of ${lines.length} lines; cursor ${done ? 0 : next}`);
-    return readSalesSyncReport();
+    console.error(`sales-sync: applied through ${cursor} of ${lines.length} lines; scopes ${scopes.join(",") || "unknown"}`);
+    return { ...(await readSalesSyncReport()), grantedScopes: scopes };
   } catch (error) {
     const message = salesSyncFailureMessage(error);
     console.error(`sales-sync: ${message}`);

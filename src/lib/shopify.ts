@@ -276,8 +276,23 @@ export function buildShopifyPreview(line: ShopifyLineInput): ShopifyPayloadPrevi
   };
 }
 
-type TokenCache = { token: string; expiresAt: number };
+type TokenCache = { token: string; expiresAt: number; scopes: string[] };
 const tokenMemory = globalThis as unknown as { citadelShopifyToken?: TokenCache };
+
+export function invalidateShopifyToken(): void {
+  tokenMemory.citadelShopifyToken = undefined;
+}
+
+export function shopifyGrantedScopes(): string[] {
+  return tokenMemory.citadelShopifyToken?.scopes ?? [];
+}
+
+function parseScopes(scope: string | undefined): string[] {
+  return (scope ?? "")
+    .split(/[,\s]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
 
 async function getAccessToken(): Promise<string> {
   const cached = tokenMemory.citadelShopifyToken;
@@ -300,7 +315,7 @@ async function getAccessToken(): Promise<string> {
     signal: AbortSignal.timeout(15000),
   });
   const raw = await response.text();
-  let json: { access_token?: string; expires_in?: number; error?: string; error_description?: string } = {};
+  let json: { access_token?: string; expires_in?: number; scope?: string; error?: string; error_description?: string } = {};
   try {
     json = JSON.parse(raw) as typeof json;
   } catch {
@@ -315,6 +330,7 @@ async function getAccessToken(): Promise<string> {
   tokenMemory.citadelShopifyToken = {
     token: json.access_token,
     expiresAt: Date.now() + expiresIn * 1000,
+    scopes: parseScopes(json.scope),
   };
   return json.access_token;
 }
@@ -345,7 +361,12 @@ export function isShopifyTimeout(error: unknown): boolean {
   return name === "TimeoutError" || name === "AbortError" || /aborted due to timeout|timed out|timeout/i.test(message);
 }
 
-export async function shopifyGraphql(query: string, variables: Record<string, unknown>, attempt = 0): Promise<unknown> {
+function isAccessDenied(json: { errors?: Array<{ message?: string; extensions?: { code?: string } }> } | null, status: number): boolean {
+  if (status === 401 || status === 403) return true;
+  return Boolean(json?.errors?.some((error) => error.extensions?.code === "ACCESS_DENIED" || /access denied/i.test(error.message ?? "")));
+}
+
+export async function shopifyGraphql(query: string, variables: Record<string, unknown>, attempt = 0, authRetried = false): Promise<unknown> {
   const token = await getAccessToken();
   const response = await fetch(`https://${SHOPIFY_STORE}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`, {
     method: "POST",
@@ -364,11 +385,15 @@ export async function shopifyGraphql(query: string, variables: Record<string, un
   if ((response.status === 429 || isThrottled(json)) && attempt < 5) {
     const retryAfter = Number(response.headers.get("retry-after") ?? "0");
     await sleep(retryAfter > 0 ? Math.min(8, retryAfter) * 1000 : throttleWaitMs(json, attempt));
-    return shopifyGraphql(query, variables, attempt + 1);
+    return shopifyGraphql(query, variables, attempt + 1, authRetried);
   }
   if (response.status >= 500 && attempt < 4) {
     await sleep(Math.min(8000, 400 * 2 ** attempt));
-    return shopifyGraphql(query, variables, attempt + 1);
+    return shopifyGraphql(query, variables, attempt + 1, authRetried);
+  }
+  if (!authRetried && isAccessDenied(json, response.status)) {
+    invalidateShopifyToken();
+    return shopifyGraphql(query, variables, attempt, true);
   }
   if (!response.ok) {
     throw new Error(`Shopify GraphQL failed (${response.status})`);

@@ -277,17 +277,29 @@ export async function listPriceSyncRuns(limit = 10): Promise<PriceSyncRun[]> {
      from price_sync_runs
      order by started_at desc
      limit $1`,
-    [limit],
+    [Math.max(limit * 4, 40)],
   );
-  const runs = rows.map(toRun);
-  const seen = new Set<string>();
-  return runs.filter((run) => {
-    const key = `${run.trigger}|${run.finishedAt ?? run.startedAt}`;
-    if (seen.has(run.id) || seen.has(key)) return false;
-    seen.add(run.id);
-    seen.add(key);
-    return true;
-  });
+  return dedupePriceSyncRuns(rows.map(toRun)).slice(0, limit);
+}
+
+export function dedupePriceSyncRuns(runs: PriceSyncRun[]): PriceSyncRun[] {
+  const byId = new Map<string, PriceSyncRun>();
+  for (const run of runs) {
+    const current = byId.get(run.id);
+    if (!current || runScore(run) > runScore(current)) byId.set(run.id, run);
+  }
+  const byKey = new Map<string, PriceSyncRun>();
+  for (const run of byId.values()) {
+    const minute = run.startedAt.slice(0, 16);
+    const key = `${run.trigger}|${minute}`;
+    const current = byKey.get(key);
+    if (!current || runScore(run) > runScore(current)) byKey.set(key, run);
+  }
+  return [...byKey.values()].sort((a, b) => (b.finishedAt ?? b.startedAt).localeCompare(a.finishedAt ?? a.startedAt));
+}
+
+function runScore(run: PriceSyncRun): number {
+  return run.checkedCount * 100 + run.updatedCount + run.changes.length;
 }
 
 const VARIANT_NODES_QUERY = `query CitadelRepriceVariants($ids: [ID!]!) {
@@ -424,25 +436,48 @@ export function liveRepriceDeps(): RepriceDeps {
 const liveDeps = liveRepriceDeps();
 
 export async function runPriceSync(trigger: PriceSyncTrigger, deps: RepriceDeps = liveDeps): Promise<PriceSyncRun> {
+  return runPriceSyncInternal(trigger, deps, null);
+}
+
+export async function runPriceSyncChunk(
+  trigger: PriceSyncTrigger,
+  cursor: number,
+  limit: number,
+  existing: PriceSyncRun | null,
+  tracked: TrackedSingle[],
+  deps: RepriceDeps = liveDeps,
+): Promise<{ run: PriceSyncRun; cursor: number; done: boolean }> {
+  const slice = tracked.slice(cursor, cursor + limit);
+  const run = await runPriceSyncInternal(trigger, {
+    ...deps,
+    listTracked: async () => slice,
+  }, existing);
+  const next = cursor + slice.length;
+  return { run, cursor: next, done: next >= tracked.length };
+}
+
+async function runPriceSyncInternal(trigger: PriceSyncTrigger, deps: RepriceDeps, existing: PriceSyncRun | null): Promise<PriceSyncRun> {
   if (runLock.citadelRepriceRunning) {
     throw new Error("A price sync is already running.");
   }
   runLock.citadelRepriceRunning = true;
   const started = deps.now?.() ?? new Date();
-  const run: PriceSyncRun = {
-    id: `reprice-${started.getTime().toString(36)}`,
-    startedAt: started.toISOString(),
-    finishedAt: null,
-    trigger,
-    status: "failed",
-    checkedCount: 0,
-    updatedCount: 0,
-    unchangedCount: 0,
-    skippedOutOfStockCount: 0,
-    errorCount: 0,
-    changes: [],
-    errors: [],
-  };
+  const run: PriceSyncRun = existing
+    ? { ...existing, finishedAt: null, status: "failed" }
+    : {
+        id: `reprice-${started.getTime().toString(36)}`,
+        startedAt: started.toISOString(),
+        finishedAt: null,
+        trigger,
+        status: "failed",
+        checkedCount: 0,
+        updatedCount: 0,
+        unchangedCount: 0,
+        skippedOutOfStockCount: 0,
+        errorCount: 0,
+        changes: [],
+        errors: [],
+      };
 
   try {
     if (deps === liveDeps && shopifyMode() === "demo") {
@@ -454,6 +489,7 @@ export async function runPriceSync(trigger: PriceSyncTrigger, deps: RepriceDeps 
     const pending: Array<{ item: TrackedSingle; state: LiveVariantState }> = [];
 
     tracked.forEach((item, index) => {
+      try {
       const state = live[index];
       run.checkedCount += 1;
       if (!state || state.status === "ARCHIVED") {
@@ -481,10 +517,18 @@ export async function runPriceSync(trigger: PriceSyncTrigger, deps: RepriceDeps 
         condition: item.condition,
         prefix: item.prefix,
       });
+      } catch (error) {
+        run.errorCount += 1;
+        run.errors.push({
+          title: item.title || item.name || "Price sync",
+          message: error instanceof Error ? error.message : "Price sync failed for this card",
+        });
+      }
     });
 
     const prices = priceRequests.length ? await deps.fetchPrices(priceRequests) : new Map<string, number | null>();
     for (const entry of pending) {
+      try {
       const next = usableMarketPrice(prices.get(entry.state.variantId));
       if (next === null) {
         run.errorCount += 1;
@@ -523,6 +567,13 @@ export async function runPriceSync(trigger: PriceSyncTrigger, deps: RepriceDeps 
         run.errors.push({
           title: entry.item.title,
           message: error instanceof Error ? error.message : "Shopify price update failed",
+        });
+      }
+      } catch (error) {
+        run.errorCount += 1;
+        run.errors.push({
+          title: entry.item.title || entry.item.name || "Price sync",
+          message: error instanceof Error ? error.message : "Price sync failed for this card",
         });
       }
     }

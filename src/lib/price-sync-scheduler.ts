@@ -6,16 +6,21 @@ import {
   etDateKey,
   etHour,
   listPriceSyncRuns,
-  runPriceSync,
+  runPriceSyncChunk,
   savePriceSyncRun,
+  trackedSinglesFromStock,
   type PriceSyncRun,
+  type TrackedSingle,
 } from "./reprice";
+import { listStock } from "./stock-store";
 import { shopifyMode } from "./shopify";
 
 export const AUTO_SYNC_LABEL = "Auto-Sync: Daily 8:00 AM ET (Built-in)";
 const STALE_RUNNING_MS = 45 * 60 * 1000;
 const STALE_HEARTBEAT_MS = 2 * 60 * 1000;
 const ADVISORY_LOCK_KEY = 8040800;
+const CHUNK_SIZE = 4;
+const MAX_CHUNK_ATTEMPTS = 8;
 
 export type AutoSyncDecision = {
   due: boolean;
@@ -58,7 +63,7 @@ export function autoSyncDecision(input: {
     const stamp = run.finishedAt ?? run.startedAt;
     return (run.trigger === "auto" || run.trigger === "scheduled") && stamp && etDateKey(new Date(stamp)) === today && Boolean(run.finishedAt);
   });
-  if (input.lock?.status === "completed" || ranToday) return { due: false, reason: "already_ran" };
+  if (input.lock?.status === "completed" || (ranToday && input.lock?.status !== "failed" && input.lock?.status !== "running")) return { due: false, reason: "already_ran" };
   if (input.lock?.status === "running") {
     const started = input.lock.startedAt ? new Date(input.lock.startedAt).getTime() : Date.now();
     const beat = input.lock.heartbeatAt ? new Date(input.lock.heartbeatAt).getTime() : started;
@@ -79,9 +84,30 @@ async function expireStaleLock(dateEt: string): Promise<void> {
   const heartbeatStale = Date.now() - beat >= STALE_HEARTBEAT_MS;
   const runStale = Date.now() - started >= STALE_RUNNING_MS;
   if (!heartbeatStale && !runStale) return;
-  const message = heartbeatStale
-    ? "Auto-sync stopped updating its heartbeat before the run finished."
-    : "Auto-sync lock expired before the run finished.";
+  const open = await sql<{ cursor: number; attempts: number; tracked: unknown[] | string }>(
+    "select cursor, attempts, tracked from price_sync_progress where sync_date_et = $1",
+    [dateEt],
+  ).catch(() => []);
+  const trackedCount = open[0]
+    ? (typeof open[0].tracked === "string" ? (JSON.parse(open[0].tracked) as unknown[]).length : open[0].tracked.length)
+    : 0;
+  if (open[0] && open[0].cursor < trackedCount && open[0].attempts < MAX_CHUNK_ATTEMPTS) {
+    console.error(`price-sync: leaving ${dateEt} open so the next chunk can resume at ${open[0].cursor}`);
+    return;
+  }
+  const progress = await sql<{ last_error: string | null; run: { errors?: Array<{ title?: string; message?: string }> } | string }>(
+    "select last_error, run from price_sync_progress where sync_date_et = $1",
+    [dateEt],
+  ).catch(() => []);
+  const saved = progress[0]?.run;
+  const parsed = typeof saved === "string" ? JSON.parse(saved) as { errors?: Array<{ title?: string; message?: string }> } : saved;
+  const last = progress[0]?.last_error || parsed?.errors?.[0]?.message;
+  const card = parsed?.errors?.[0]?.title;
+  const message = last
+    ? `${card && card !== "Price sync" ? `${card}: ` : ""}${last}`
+    : heartbeatStale
+      ? "Auto-sync stopped before the run finished, and no card error was recorded."
+      : "Auto-sync lock expired before the run finished.";
   console.error(`price-sync: finalizing stale lock for ${dateEt}: ${message}`);
   await finishLock(dateEt, "failed", message);
   await savePriceSyncRun({
@@ -108,9 +134,18 @@ async function readLock(dateEt: string): Promise<LockRow | null> {
 async function tryAcquireDailyLock(dateEt: string): Promise<boolean> {
   const existing = await readLock(dateEt);
   if (existing?.status === "completed") return false;
+  const progress = await sql<{ cursor: number }>("select cursor from price_sync_progress where sync_date_et = $1", [dateEt]).catch(() => []);
+  if (existing?.status === "failed" && progress[0]) {
+    await sql(
+      `update price_sync_daily_locks set status = 'running', reason = null, heartbeat_at = now(), finished_at = null where sync_date_et = $1`,
+      [dateEt],
+    );
+    return true;
+  }
   if (existing?.status === "running") {
     const started = new Date(existing.started_at).getTime();
     const beat = existing.heartbeat_at ? new Date(existing.heartbeat_at).getTime() : started;
+    if (progress[0]) return true;
     if (Date.now() - started < STALE_RUNNING_MS && Date.now() - beat < STALE_HEARTBEAT_MS) return false;
     const taken = await sql<{ sync_date_et: string }>(
       `update price_sync_daily_locks
@@ -136,6 +171,79 @@ async function tryAcquireDailyLock(dateEt: string): Promise<boolean> {
     [dateEt],
   );
   return Boolean(inserted[0]);
+}
+
+async function advanceAutoPriceSync(dateEt: string): Promise<{ run: PriceSyncRun; done: boolean }> {
+  const existing = await sql<{
+    run_id: string;
+    cursor: number;
+    attempts: number;
+    tracked: TrackedSingle[] | string;
+    run: PriceSyncRun | string;
+  }>("select run_id, cursor, attempts, tracked, run from price_sync_progress where sync_date_et = $1", [dateEt]);
+  const started = new Date();
+  let tracked = existing[0] ? (typeof existing[0].tracked === "string" ? JSON.parse(existing[0].tracked) as TrackedSingle[] : existing[0].tracked) : [];
+  let cursor = existing[0]?.cursor ?? 0;
+  const attempts = existing[0]?.attempts ?? 0;
+  let run = existing[0] ? (typeof existing[0].run === "string" ? JSON.parse(existing[0].run) as PriceSyncRun : existing[0].run) : null;
+  if (!existing[0]) {
+    tracked = trackedSinglesFromStock(await listStock());
+    run = null;
+    cursor = 0;
+  }
+  if (attempts >= MAX_CHUNK_ATTEMPTS) {
+    const failed = run ?? {
+      id: `reprice-${started.getTime().toString(36)}`,
+      startedAt: started.toISOString(),
+      finishedAt: started.toISOString(),
+      trigger: "auto" as const,
+      status: "failed" as const,
+      checkedCount: 0,
+      updatedCount: 0,
+      unchangedCount: 0,
+      skippedOutOfStockCount: 0,
+      errorCount: 1,
+      changes: [],
+      errors: [{ title: "Price sync", message: "Daily auto-sync stopped after too many chunk retries." }],
+    };
+    failed.status = "failed";
+    failed.finishedAt = new Date().toISOString();
+    await savePriceSyncRun(failed);
+    return { run: failed, done: true };
+  }
+  console.error(`price-sync: chunk ${cursor} of ${tracked.length} for ${dateEt}`);
+  try {
+    const next = await runPriceSyncChunk("auto", cursor, CHUNK_SIZE, run, tracked);
+    if (!next.done) {
+      next.run.status = "partial";
+      next.run.finishedAt = null;
+      await savePriceSyncRun(next.run);
+    }
+    await sql(
+      `insert into price_sync_progress (sync_date_et, run_id, cursor, attempts, tracked, run, last_error, updated_at)
+       values ($1, $2, $3, $4, $5::jsonb, $6::jsonb, null, now())
+       on conflict (sync_date_et) do update set
+         cursor = excluded.cursor, attempts = excluded.attempts, tracked = excluded.tracked, run = excluded.run, last_error = null, updated_at = now()`,
+      [dateEt, next.run.id, next.cursor, attempts, JSON.stringify(tracked), JSON.stringify(next.run)],
+    );
+    await sql("update price_sync_daily_locks set heartbeat_at = now() where sync_date_et = $1", [dateEt]);
+    if (next.done) {
+      next.run.finishedAt = new Date().toISOString();
+      await savePriceSyncRun(next.run);
+    }
+    return next;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Price sync chunk failed";
+    const card = tracked[cursor]?.title || tracked[cursor]?.name || "Price sync";
+    console.error(`price-sync: chunk failed on ${card}: ${message}`);
+    await sql(
+      `insert into price_sync_progress (sync_date_et, run_id, cursor, attempts, tracked, run, last_error, updated_at)
+       values ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, now())
+       on conflict (sync_date_et) do update set attempts = excluded.attempts, last_error = excluded.last_error, updated_at = now()`,
+      [dateEt, run?.id ?? `reprice-${started.getTime().toString(36)}`, cursor, attempts + 1, JSON.stringify(tracked), JSON.stringify(run ?? {}), `${card}: ${message}`],
+    );
+    throw new Error(`${card}: ${message}`);
+  }
 }
 
 async function finishLock(dateEt: string, status: "completed" | "failed" | "skipped", reason?: string): Promise<void> {
@@ -175,42 +283,41 @@ export async function maybeRunDailyAutoSync(now = new Date()): Promise<{ ran: bo
     }
     return { ran: false, reason: decision.reason };
   }
-  if (!decision.due) return { ran: false, reason: decision.reason };
+  const openProgress = await sql<{ cursor: number; tracked: unknown[] | string }>(
+    "select cursor, tracked from price_sync_progress where sync_date_et = $1",
+    [dateEt],
+  ).catch(() => []);
+  const trackedCount = openProgress[0]
+    ? (typeof openProgress[0].tracked === "string" ? (JSON.parse(openProgress[0].tracked) as unknown[]).length : openProgress[0].tracked.length)
+    : 0;
+  const resume = Boolean(openProgress[0] && openProgress[0].cursor < trackedCount);
+  if (!decision.due && !resume) return { ran: false, reason: decision.reason };
 
   const result = await withPostgresAdvisoryLock(async () => {
     const acquired = await tryAcquireDailyLock(dateEt);
     if (!acquired) return { ran: false, reason: "already_running" };
     try {
-      console.error(`price-sync: starting daily auto-sync for ${dateEt}`);
-      const heartbeat = setInterval(() => {
-        void sql("update price_sync_daily_locks set heartbeat_at = now() where sync_date_et = $1 and status = 'running'", [dateEt]).catch(() => undefined);
-      }, 15000);
-      await sql("update price_sync_daily_locks set heartbeat_at = now() where sync_date_et = $1", [dateEt]).catch(() => undefined);
-      let run: PriceSyncRun;
-      try {
-        run = await runPriceSync("auto");
-      } finally {
-        clearInterval(heartbeat);
+      const chunk = await advanceAutoPriceSync(dateEt);
+      if (!chunk.done) {
+        await sql("update price_sync_daily_locks set status = 'running', heartbeat_at = now() where sync_date_et = $1", [dateEt]);
+        return { ran: true, reason: "chunk", run: chunk.run };
       }
-      console.error(`price-sync: daily auto-sync for ${dateEt} finished ${run.status}; checked ${run.checkedCount}, updated ${run.updatedCount}, errors ${run.errorCount}`);
-      await finishLock(dateEt, run.status === "failed" ? "failed" : "completed", run.status === "ok" ? undefined : run.errors[0]?.message);
-      return { ran: true, reason: "due", run };
+      console.error(`price-sync: daily auto-sync for ${dateEt} finished ${chunk.run.status}; checked ${chunk.run.checkedCount}, updated ${chunk.run.updatedCount}, errors ${chunk.run.errorCount}`);
+      await finishLock(dateEt, chunk.run.status === "failed" ? "failed" : "completed", chunk.run.status === "ok" ? undefined : chunk.run.errors[0]?.message);
+      return { ran: true, reason: "due", run: chunk.run };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Daily auto-sync failed";
-      await savePriceSyncRun({
-        id: `reprice-auto-${Date.now().toString(36)}`,
-        startedAt: now.toISOString(),
-        finishedAt: new Date().toISOString(),
-        trigger: "auto",
-        status: "failed",
-        checkedCount: 0,
-        updatedCount: 0,
-        unchangedCount: 0,
-        skippedOutOfStockCount: 0,
-        errorCount: 1,
-        changes: [],
-        errors: [{ title: "Price sync", message }],
-      }).catch(() => undefined);
+      const progress = await sql<{ attempts: number }>(
+        "select attempts from price_sync_progress where sync_date_et = $1",
+        [dateEt],
+      ).catch(() => []);
+      if ((progress[0]?.attempts ?? 0) < MAX_CHUNK_ATTEMPTS) {
+        await sql(
+          "update price_sync_daily_locks set status = 'running', reason = $2, heartbeat_at = now() where sync_date_et = $1",
+          [dateEt, message],
+        );
+        return { ran: false, reason: message };
+      }
       await finishLock(dateEt, "failed", message);
       return { ran: false, reason: message };
     }

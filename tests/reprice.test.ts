@@ -4,7 +4,9 @@ import {
   runPriceSync,
   scheduledRepriceDue,
   trackedSinglesFromBuys,
+  dedupePriceSyncRuns,
   normalizeRunCounts,
+  runPriceSyncChunk,
   trackedSinglesFromStock,
   usableMarketPrice,
   type LiveVariantState,
@@ -230,5 +232,50 @@ describe("Shopify price sync", () => {
     expect(run.updatedCount).toBe(8);
     expect(run.unchangedCount).toBe(1);
     expect(run.checkedCount).toBe(run.updatedCount + run.unchangedCount + run.skippedOutOfStockCount + run.errorCount);
+  });
+
+  it("resumes a price sync from a saved cursor and keeps one run", async () => {
+    const trackedItems = [
+      tracked(),
+      tracked({ title: "Second", name: "Second", variantId: "gid://shopify/ProductVariant/2", productId: "gid://shopify/Product/2" }),
+    ];
+    const runs: PriceSyncRun[] = [];
+    const shared = deps({
+      live: [live(), live({ variantId: "gid://shopify/ProductVariant/2", productId: "gid://shopify/Product/2", price: 10 })],
+      prices: new Map([
+        ["gid://shopify/ProductVariant/1", 40],
+        ["gid://shopify/ProductVariant/2", 10],
+      ]),
+      runs,
+    });
+    const first = await runPriceSyncChunk("auto", 0, 1, null, trackedItems, shared);
+    expect(first.done).toBe(false);
+    expect(first.cursor).toBe(1);
+    expect(first.run.checkedCount).toBe(1);
+    const second = await runPriceSyncChunk("auto", first.cursor, 1, first.run, trackedItems, {
+      ...shared,
+      readVariants: async () => [live({ variantId: "gid://shopify/ProductVariant/2", productId: "gid://shopify/Product/2", price: 10 })],
+    });
+    expect(second.done).toBe(true);
+    expect(second.run.id).toBe(first.run.id);
+    expect(second.run.checkedCount).toBe(2);
+  });
+
+  it("keeps one history row per run", () => {
+    const base = {
+      startedAt: "2026-12-30T22:52:10.000Z",
+      finishedAt: "2026-12-30T22:52:40.000Z",
+      trigger: "manual" as const,
+      status: "ok" as const,
+      skippedOutOfStockCount: 0,
+      errorCount: 0,
+      errors: [],
+    };
+    const kept = dedupePriceSyncRuns([
+      { ...base, id: "a", checkedCount: 10, updatedCount: 0, unchangedCount: 9, changes: [] },
+      { ...base, id: "b", checkedCount: 10, updatedCount: 8, unchangedCount: 1, changes: [] },
+    ]);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]?.updatedCount).toBe(8);
   });
 });

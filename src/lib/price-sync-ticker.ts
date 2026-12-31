@@ -1,9 +1,11 @@
 const TICK_MS = 5 * 60 * 1000;
+const PRICE_CHUNK_MS = 20 * 1000;
 const PUBLISH_TICK_MS = 8 * 1000;
 
 const tickerState = globalThis as unknown as {
   citadelPriceSyncTicker?: ReturnType<typeof setInterval>;
   citadelPublishTicker?: ReturnType<typeof setInterval>;
+  citadelPriceChunkTicker?: ReturnType<typeof setInterval>;
   citadelPriceSyncTickRunning?: boolean;
   citadelUnlistSweepRunning?: boolean;
   citadelScanSyncRunning?: boolean;
@@ -68,6 +70,13 @@ export function startPriceSyncTicker(): void {
     scanTick();
   }, TICK_MS);
   tickerState.citadelPublishTicker = setInterval(publishTick, PUBLISH_TICK_MS);
+  tickerState.citadelPriceChunkTicker = setInterval(() => {
+    void import("./price-sync-scheduler")
+      .then((mod) => mod.maybeRunDailyAutoSync())
+      .catch((error: unknown) => {
+        console.error("price-sync: chunk tick failed", error instanceof Error ? error.message : error);
+      });
+  }, PRICE_CHUNK_MS);
   tick();
   scanTick();
   publishTick();

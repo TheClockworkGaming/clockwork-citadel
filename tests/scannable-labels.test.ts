@@ -110,5 +110,6 @@ describe("scannable labels", () => {
     expect(sync).toContain("barcodes: wanted.map((value) => ({ value }))");
     expect(sync).not.toContain("productVariant { barcode");
     expect(sync).toContain("does not match Citadel SKU");
+    expect(sync).toContain("attempt < 3");
   });
 });

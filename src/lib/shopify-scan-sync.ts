@@ -164,7 +164,11 @@ export async function syncScanBarcodesToShopify(): Promise<ScanSyncReport> {
         };
         const error = updated.data?.productVariantsBulkUpdate?.userErrors?.[0]?.message;
         if (error) throw new Error(error);
-        const after = await readVariant(group.variantId);
+        let after = await readVariant(group.variantId);
+        for (let attempt = 0; attempt < 3 && !(after && wanted.every((code) => after!.barcodes.includes(code))); attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+          after = await readVariant(group.variantId);
+        }
         barcodes = after?.barcodes ?? barcodeValues(updated.data?.productVariantsBulkUpdate?.productVariants?.[0]?.barcodes?.nodes);
       }
       const ok = wanted.every((code) => barcodes.includes(code)) && barcodes.every((value) => wanted.includes(value));

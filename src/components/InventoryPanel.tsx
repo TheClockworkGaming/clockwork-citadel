@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CardImage } from "@/components/CardImage";
 import { priceSingle } from "@/lib/buy-scale";
+import { skuForStockItem } from "@/lib/catalog-ids";
 import { openDymoPdf } from "@/lib/print";
 import { formatMoney } from "@/lib/money";
 import { ageDays, agingLabel, marketDelta, matchesAging, type AgingFilter } from "@/lib/inventory-aging";
@@ -23,6 +24,7 @@ type StockItem = {
   setName: string;
   number: string;
   barcode: string;
+  scanCode?: string;
   buyMarket: number;
   costPaid: number;
   currentMarket: number;
@@ -93,7 +95,7 @@ export function InventoryPanel({ quoteFilter }: { quoteFilter?: string }) {
     return items
       .filter((item) => (game === "ALL" || item.prefix === game) && categoryMatch(item, category) && item.status === status)
       .filter((item) => matchesAging(item.intakeAt, aging))
-      .filter((item) => !q || [item.name, item.setName, item.number, item.sourceQuoteNumber ?? "", sourceBadge(item.sourceType, item.sourceQuoteNumber)].join(" ").toLowerCase().includes(q));
+      .filter((item) => !q || [item.name, item.setName, item.number, item.barcode, item.scanCode ?? "", skuForStockItem(item), item.sourceQuoteNumber ?? "", sourceBadge(item.sourceType, item.sourceQuoteNumber)].join(" ").toLowerCase().includes(q));
   }, [items, game, category, status, aging, query]);
 
   const openIndex = visible.findIndex((item) => item.id === openId);
@@ -359,6 +361,7 @@ function InventoryDetail({
           <div>
             <h2>{item.name}</h2>
             <p className="muted">{item.setName} #{item.number} · {sourceBadge(item.sourceType, item.sourceQuoteNumber)}</p>
+            {item.scanCode ? <p className="barcode-pill">{item.scanCode}</p> : null}
             {item.barcode ? <p className="barcode-pill">{item.barcode}</p> : null}
             <p className="muted">Logged {new Date(item.boughtAt || item.intakeAt).toLocaleString()} {item.loggedBy ? `· ${item.loggedBy}` : ""}</p>
             <p className="money">Buy market {formatMoney(item.buyMarket)} · Current {formatMoney(item.currentMarket)} · {delta.amount >= 0 ? "+" : ""}{formatMoney(delta.amount)} ({delta.pct}%)</p>

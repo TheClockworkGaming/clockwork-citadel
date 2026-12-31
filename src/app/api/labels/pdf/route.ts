@@ -1,6 +1,7 @@
 import { requireStaff } from "@/lib/staff-auth";
 import { barcodeFor } from "@/lib/catalog-ids";
 import { buildDymoPdf, dymoPdfResponse, type DymoLabelInput } from "@/lib/dymo-pdf";
+import { backfillScanCodes } from "@/lib/scan-code";
 import { getStock, listStockByBuy, listStockByQuote, type StockItem } from "@/lib/stock-store";
 
 export const runtime = "nodejs";
@@ -18,6 +19,7 @@ function labelsFromStock(items: StockItem[]): DymoLabelInput[] {
         finish: item.finish,
         condition: item.condition,
         barcode: item.barcode || barcodeFor(item.prefix || "UNK", item.variantId || item.id, item.finish || "Normal", item.id),
+        scanCode: item.scanCode,
         price: item.currentMarket || item.buyMarket,
       });
     }
@@ -45,6 +47,7 @@ async function loadItems(url: URL, body?: { ids?: string[]; buyId?: string; quot
 async function pdfFor(request: Request, body?: { ids?: string[]; buyId?: string; quoteId?: string } | null) {
   const identity = await requireStaff(request);
   if (identity instanceof Response) return identity;
+  await backfillScanCodes();
   const items = await loadItems(new URL(request.url), body);
   if (!items.length) return Response.json({ error: "No stock items found for these labels." }, { status: 404 });
   const labels = labelsFromStock(items);

@@ -124,6 +124,7 @@ describe("day-1 hardening", () => {
       finish: "Normal",
       condition: "NM",
       barcode: "CW-MTG-abc-def-NORMAL",
+      scanCode: "10000001",
       price: 49.12,
     }]);
     const oneDoc = await PDFDocument.load(one);
@@ -132,8 +133,8 @@ describe("day-1 hardening", () => {
     expect(oneDoc.getPage(0).getHeight()).toBe(DYMO_PAGE_HEIGHT);
 
     const many = await buildDymoPdf([
-      { name: "A", setName: "Set", number: "1", finish: "Normal", condition: "NM", barcode: "CW-MTG-1-NORMAL", price: 1 },
-      { name: "B", setName: "Set", number: "2", finish: "Foil", condition: "LP", barcode: "CW-MTG-2-FOIL", price: 2 },
+      { name: "A", setName: "Set", number: "1", finish: "Normal", condition: "NM", barcode: "CW-MTG-1-NORMAL", scanCode: "10000001", price: 1 },
+      { name: "B", setName: "Set", number: "2", finish: "Foil", condition: "LP", barcode: "CW-MTG-2-FOIL", scanCode: "10000002", price: 2 },
     ]);
     const manyDoc = await PDFDocument.load(many);
     expect(manyDoc.getPageCount()).toBe(2);

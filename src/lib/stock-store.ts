@@ -1,4 +1,5 @@
 import { barcodeFor, tcgplayerIdFromStock, tcgplayerImageUrl, variantIdFromBarcode } from "./catalog-ids";
+import { allocateScanCode, backfillScanCodes } from "./scan-code";
 import { sql } from "./db";
 import { listAllBuys } from "./store";
 import { stockFromBuyLine, type StockIntakeInput, type StockSourceType } from "./stock-intake";
@@ -19,6 +20,7 @@ export type StockItem = {
   setName: string;
   number: string;
   barcode: string;
+  scanCode: string;
   buyMarket: number;
   costPaid: number;
   currentMarket: number;
@@ -55,6 +57,7 @@ type StockRow = {
   set_name: string;
   collector_number: string;
   barcode: string;
+  scan_code: string | null;
   buy_market: string | number;
   cost_paid: string | number;
   current_market: string | number;
@@ -97,6 +100,7 @@ function toItem(row: StockRow): StockItem {
     setName: row.set_name,
     number: row.collector_number,
     barcode: row.barcode,
+    scanCode: row.scan_code ?? "",
     buyMarket: Number(row.buy_market),
     costPaid: Number(row.cost_paid),
     currentMarket: Number(row.current_market),
@@ -149,12 +153,14 @@ export async function backfillMissingStockImages(): Promise<number> {
 }
 
 export async function listStock(): Promise<StockItem[]> {
+  await backfillScanCodes().catch(() => 0);
   await backfillMissingStockImages().catch(() => 0);
   const rows = await sql<StockRow>("select * from stock_items order by intake_at desc");
   return rows.map(toItem);
 }
 
 export async function listStockByBuy(buyId: string): Promise<StockItem[]> {
+  await backfillScanCodes().catch(() => 0);
   const rows = await sql<StockRow>("select * from stock_items where source_buy_id = $1 order by intake_at desc", [buyId]);
   return rows.map(toItem);
 }
@@ -212,6 +218,7 @@ export async function remainingAvailableQty(item: Pick<StockItem, "barcode" | "n
 }
 
 export async function getStock(id: string): Promise<StockItem | null> {
+  await backfillScanCodes().catch(() => 0);
   const rows = await sql<StockRow>("select * from stock_items where id = $1", [id]);
   return rows[0] ? toItem(rows[0]) : null;
 }
@@ -305,12 +312,13 @@ export async function insertStock(input: StockIntakeInput): Promise<StockItem> {
   const id = `STK-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const intakeAt = input.intakeAt ?? new Date().toISOString();
   const barcode = input.barcode?.trim() || barcodeFor(input.prefix || "UNK", input.variantId || id, input.finish || "Normal", id);
+  const scanCode = await allocateScanCode();
   await sql(
     `insert into stock_items (
-      id, name, prefix, category, status, qty, condition, finish, set_name, collector_number, barcode,
+      id, name, prefix, category, status, qty, condition, finish, set_name, collector_number, barcode, scan_code,
       buy_market, cost_paid, current_market, intake_at, source_buy_id, source_quote_number, source_type,
       payout_type, bought_at, logged_by, image_url, last_priced_at, source_line_key, variant_id
-    ) values ($1,$2,$3,$4,'in_stock',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
+    ) values ($1,$2,$3,$4,'in_stock',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
     [
       id,
       input.name.slice(0, 160),
@@ -322,6 +330,7 @@ export async function insertStock(input: StockIntakeInput): Promise<StockItem> {
       input.setName,
       input.number,
       barcode,
+      scanCode,
       input.buyMarket,
       input.costPaid,
       input.currentMarket,
@@ -347,7 +356,7 @@ export async function citadelAvailableQty(input: { barcode?: string; name: strin
     `select coalesce(sum(qty), 0)::text as n from stock_items
      where status = 'in_stock'
        and (
-         ($1 <> '' and barcode = $1)
+         ($1 <> '' and (barcode = $1 or scan_code = $1))
          or ($1 = '' and lower(name) = lower($2) and lower(finish) = lower($3) and condition = $4)
        )`,
     [input.barcode ?? "", input.name, input.finish, input.condition],

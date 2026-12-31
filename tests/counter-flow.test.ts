@@ -42,6 +42,7 @@ describe("counter flow", () => {
       finish: "Normal",
       condition: "NM",
       barcode: "CW-MTG-abc-def-NORMAL",
+      scanCode: "10000001",
       price: 49.12,
     }]);
     const doc = await PDFDocument.load(bytes);

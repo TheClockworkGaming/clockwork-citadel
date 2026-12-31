@@ -31,7 +31,7 @@ export async function lookupShopifyIds(item: StockItem): Promise<{ productId?: s
     }
   }
 
-  const queries = [sku ? `sku:${sku}` : "", item.barcode ? `barcode:${item.barcode}` : ""].filter(Boolean);
+  const queries = [sku ? `sku:${sku}` : "", item.scanCode ? `barcode:${item.scanCode}` : "", item.barcode ? `barcode:${item.barcode}` : ""].filter(Boolean);
   for (const query of queries) {
     const found = (await shopifyGraphql(FIND_VARIANT_QUERY, { query })) as {
       data?: { productVariants?: { nodes?: Array<{ sku?: string | null; product?: { id?: string }; inventoryItem?: { id?: string } }> } };
@@ -145,6 +145,7 @@ function stockFromPending(row: PendingUnlist): StockItem {
     setName: "",
     number: "",
     barcode: row.barcode,
+    scanCode: "",
     buyMarket: 0,
     costPaid: 0,
     currentMarket: 0,

@@ -25,6 +25,7 @@ export type ShopifyLineInput = {
   distributor: "Buylist" | "Trade-In";
   existing?: ShopifyIds;
   lookup?: ShopifyIds;
+  scanBarcodes?: string[];
   onProgress?: (ids: ShopifyIds) => Promise<void> | void;
 };
 
@@ -80,7 +81,7 @@ export function variantUpdateInput(input: {
   return {
     id: input.variantId,
     price: input.price.toFixed(2),
-    barcodes: [{ value: input.barcode }],
+    barcodes: input.barcode.split(",").map((value) => value.trim()).filter(Boolean).map((value) => ({ value })),
     inventoryItem: {
       sku: input.sku,
       cost: input.cost.toFixed(2),
@@ -187,7 +188,7 @@ export const PRODUCT_LOOKUP_QUERY = `query CitadelProductLookup($id: ID!) {
 export function buildShopifyPreview(line: ShopifyLineInput): ShopifyPayloadPreview {
   const game = GAMES[line.variant.prefix];
   const sku = skuFor(line.variant.prefix, line.variant.tcgId, line.variant.finish, line.condition);
-  const barcode = barcodeFor(line.variant.prefix, line.variant.tcgId, line.variant.finish);
+  const barcode = (line.scanBarcodes ?? []).filter(Boolean).join(",") || barcodeFor(line.variant.prefix, line.variant.tcgId, line.variant.finish);
   const title = shopifyTitle(
     line.variant.prefix,
     line.variant.name,
@@ -601,7 +602,7 @@ export async function publishLineToShopify(line: ShopifyLineInput): Promise<{
 
   const game = GAMES[line.variant.prefix];
   const sku = skuFor(line.variant.prefix, line.variant.tcgId, line.variant.finish, line.condition);
-  const barcode = barcodeFor(line.variant.prefix, line.variant.tcgId, line.variant.finish);
+  const barcode = (line.scanBarcodes ?? []).filter(Boolean).join(",") || barcodeFor(line.variant.prefix, line.variant.tcgId, line.variant.finish);
   const title = shopifyTitle(
     line.variant.prefix,
     line.variant.name,
@@ -654,7 +655,7 @@ export async function publishLineToShopify(line: ShopifyLineInput): Promise<{
             {
               optionValues: [{ optionName: "Title", name: "Default Title" }],
               price: line.retailPrice.toFixed(2),
-              barcodes: [{ value: barcode }],
+              barcodes: barcode.split(",").map((value) => value.trim()).filter(Boolean).map((value) => ({ value })),
               sku,
               inventoryItem: { sku, cost: line.cost.toFixed(2), tracked: true },
               inventoryQuantities: [{ locationId: SHOPIFY_LOCATION_ID, name: "available", quantity: line.quantity }],

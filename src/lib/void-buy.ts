@@ -24,6 +24,7 @@ function syntheticStockFromBuyLine(buy: BuyRecord, line: BuyRecord["lines"][numb
     setName: intake.setName,
     number: intake.number,
     barcode: intake.barcode,
+    scanCode: "",
     buyMarket: intake.buyMarket,
     costPaid: intake.costPaid,
     currentMarket: intake.currentMarket,

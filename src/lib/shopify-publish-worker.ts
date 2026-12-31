@@ -21,7 +21,7 @@ import {
 } from "./shopify-publish-queue";
 import { reconcileAfterShopifyPush, remainingQtyForLine, buyStillActive } from "./shopify-sync";
 import { reconcilePendingUnlistsForPush } from "./shopify-unlist";
-import { attachShopifyIds } from "./stock-store";
+import { attachShopifyIds, listStockByBuy } from "./stock-store";
 import { getBuy, listAllBuys, updateBuyShopify } from "./store";
 import type { BuyRecord, CardVariant, Condition, ShopifySyncState } from "./types";
 import { resolveVariant } from "./justtcg";
@@ -121,6 +121,10 @@ async function processJob(job: PublishJob, lookup?: { productId?: string; varian
       await markPublishJobFailedIfClaimed(job.id, "Buy was voided before Shopify publish finished.", false, job.attempts);
       return;
     }
+    const stockRows = await listStockByBuy(buy.id);
+    const scanBarcodes = stockRows
+      .filter((item) => item.sourceLineKey === line.id && item.scanCode)
+      .map((item) => item.scanCode);
     const published = await publishLineToShopify({
       variant,
       condition: line.condition as Condition,
@@ -128,6 +132,7 @@ async function processJob(job: PublishJob, lookup?: { productId?: string; varian
       cost: lineCost(buy, line),
       quantity: remaining,
       distributor: buy.payoutMode === "credit" ? "Trade-In" : "Buylist",
+      scanBarcodes,
       existing: {
         productId: job.shopifyProductId ?? undefined,
         variantId: job.shopifyVariantId ?? undefined,

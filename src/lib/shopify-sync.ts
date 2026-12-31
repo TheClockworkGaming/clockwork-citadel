@@ -60,6 +60,7 @@ export async function reconcileAfterShopifyPush(input: {
         setName: input.variant.setName,
         number: input.variant.number,
         barcode: barcodeFor(input.variant.prefix, input.variant.tcgId, input.variant.finish),
+        scanCode: "",
         buyMarket: input.variant.market,
         costPaid: 0,
         currentMarket: input.variant.market,

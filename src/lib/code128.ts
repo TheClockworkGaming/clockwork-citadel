@@ -13,6 +13,7 @@ const PATTERNS = [
 ];
 
 const START_B = 104;
+const START_C = 105;
 const STOP = 106;
 
 export function code128Values(text: string): number[] {
@@ -47,4 +48,36 @@ export function code128Bars(text: string): Array<{ x: number; width: number }> {
 export function code128ModuleCount(text: string): number {
   const values = code128Values(text);
   return values.reduce((sum, value) => sum + [...(PATTERNS[value] ?? "")].reduce((inner, digit) => inner + Number(digit), 0), 0);
+}
+
+export function code128CValues(digits: string): number[] {
+  if (!/^\d+$/.test(digits) || digits.length % 2 !== 0) {
+    throw new Error("Code 128C needs an even number of digits.");
+  }
+  const values = [START_C];
+  for (let i = 0; i < digits.length; i += 2) values.push(Number(digits.slice(i, i + 2)));
+  let checksum = values[0] ?? START_C;
+  for (let i = 1; i < values.length; i += 1) checksum += (values[i] ?? 0) * i;
+  values.push(checksum % 103);
+  values.push(STOP);
+  return values;
+}
+
+export function code128CBars(digits: string): Array<{ x: number; width: number }> {
+  const values = code128CValues(digits);
+  const bars: Array<{ x: number; width: number }> = [];
+  let x = 0;
+  for (const value of values) {
+    const pattern = PATTERNS[value] ?? "";
+    for (let i = 0; i < pattern.length; i += 1) {
+      const width = Number(pattern[i]);
+      if (i % 2 === 0) bars.push({ x, width });
+      x += width;
+    }
+  }
+  return bars;
+}
+
+export function code128CModuleCount(digits: string): number {
+  return code128CValues(digits).reduce((sum, value) => sum + [...(PATTERNS[value] ?? "")].reduce((inner, digit) => inner + Number(digit), 0), 0);
 }

@@ -46,6 +46,11 @@ function categoryOf(kind: string): "singles" | "sealed" | "accessories" {
   return "accessories";
 }
 
+export function sellThroughPercent(sold: number, bought: number): number {
+  if (!bought || bought < 0) return 0;
+  return Math.min(100, Math.round((Math.max(0, sold) / bought) * 1000) / 10);
+}
+
 export function unrealizedPercent(unrealized: number, cost: number): number {
   if (!cost) return 0;
   return Math.round((unrealized / cost) * 1000) / 10;
@@ -81,10 +86,17 @@ export async function buildDashboard(
     if (source && item.sourceType !== source) return false;
     return true;
   });
+  const stockByIdAll = new Map(allStock.map((item) => [item.id, item]));
+  const filteredSales = sales.filter((sale) => {
+    const item = stockByIdAll.get(sale.stock_id);
+    if (game && item?.prefix !== game) return false;
+    if (source && item?.sourceType !== source) return false;
+    return true;
+  });
 
   function period(start: Date, end: Date) {
     const periodBuys = buys.filter((buy) => inRange(buy.createdAt, start, end));
-    const periodSales = sales.filter((sale) => inRange(new Date(sale.sold_at).toISOString(), start, end));
+    const periodSales = filteredSales.filter((sale) => inRange(new Date(sale.sold_at).toISOString(), start, end));
     const groups = {
       singles: { bought: 0, spent: 0, revenue: 0, profit: 0 },
       sealed: { bought: 0, spent: 0, revenue: 0, profit: 0 },
@@ -116,7 +128,7 @@ export async function buildDashboard(
         revenue,
         profit,
         margin: revenue ? Math.round((profit / revenue) * 1000) / 10 : 0,
-        sellThrough: bought ? Math.round((sold / bought) * 1000) / 10 : 0,
+        sellThrough: sellThroughPercent(sold, bought),
       },
     };
   }
@@ -139,17 +151,23 @@ export async function buildDashboard(
     const costBasis = sumMoneyCents(rows.map((item) => item.costPaid * item.qty));
     const inStock = rows.reduce((sum, item) => sum + item.qty, 0);
     const avgDays = inStock ? Math.round(rows.reduce((sum, item) => sum + ageDays(item.intakeAt) * item.qty, 0) / inStock) : 0;
+    const gameSales = filteredSales.filter((sale) => stockByIdAll.get(sale.stock_id)?.prefix === prefix && inRange(new Date(sale.sold_at).toISOString(), bounds.start, bounds.end));
+    const gameBought = buys
+      .filter((buy) => inRange(buy.createdAt, bounds.start, bounds.end))
+      .reduce((sum, buy) => sum + buy.lines.filter((line) => line.prefix === prefix).reduce((qty, line) => qty + line.qty, 0), 0);
+    const gameRevenue = sumMoneyCents(gameSales.map((sale) => Number(sale.sale_price)));
+    const gameProfit = sumMoneyCents(gameSales.map((sale) => Number(sale.profit)));
     return {
       prefix,
       inStock,
       invValue,
       costBasis,
-      revenue: 0,
-      profit: 0,
-      margin: 0,
+      revenue: gameRevenue,
+      profit: gameProfit,
+      margin: gameRevenue ? Math.round((gameProfit / gameRevenue) * 1000) / 10 : 0,
       roi: costBasis ? Math.round(((invValue - costBasis) / costBasis) * 1000) / 10 : 0,
       turn: 0,
-      sellThrough: 0,
+      sellThrough: sellThroughPercent(gameSales.length, gameBought),
       avgDays,
     };
   });
@@ -159,7 +177,8 @@ export async function buildDashboard(
   const goals = await sql<{ value: unknown }>("select value from settings where key = 'monthly_goals'");
   const inventoryCost = sumMoneyCents(openStock.map((item) => item.costPaid * item.qty));
   const unrealized = sumMoneyCents(openStock.map((item) => (item.currentMarket - item.costPaid) * item.qty));
-  const stockById = new Map(stock.map((item) => [item.id, item]));
+  const stockById = stockByIdAll;
+  const periodSales = filteredSales.filter((sale) => inRange(new Date(sale.sold_at).toISOString(), bounds.start, bounds.end));
   const topMovers = [...openStock]
     .map((item) => {
       const delta = Math.round((item.currentMarket - item.buyMarket) * 100) / 100;
@@ -174,8 +193,8 @@ export async function buildDashboard(
     current,
     previous,
     allTime: {
-      revenue: sales.reduce((sum, sale) => sum + Number(sale.sale_price), 0),
-      profit: sales.reduce((sum, sale) => sum + Number(sale.profit), 0),
+      revenue: filteredSales.reduce((sum, sale) => sum + Number(sale.sale_price), 0),
+      profit: filteredSales.reduce((sum, sale) => sum + Number(sale.profit), 0),
       inventoryValue: sumMoneyCents(openStock.map((item) => item.currentMarket * item.qty)),
       unrealized,
       unrealizedPct: unrealizedPercent(unrealized, inventoryCost),
@@ -184,7 +203,7 @@ export async function buildDashboard(
     games,
     tcgRows,
     snapshotNote: "Current Stock Snapshot",
-    topSales: sales.slice(0, 5).map((sale) => ({
+    topSales: [...periodSales].sort((a, b) => Number(b.sale_price) - Number(a.sale_price)).slice(0, 5).map((sale) => ({
       stockId: sale.stock_id,
       name: stockById.get(sale.stock_id)?.name ?? sale.stock_id,
       salePrice: Number(sale.sale_price),

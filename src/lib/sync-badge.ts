@@ -14,6 +14,7 @@ export function formatSyncBadge(
     updatedAt?: string | null;
     failures?: Array<{ title?: string; error?: string; buyId?: string }>;
   } | null,
+  salesSyncedAt?: string | null,
 ): { label: string; live: boolean; detail: string } {
   if (publish && ((publish.pending ?? 0) > 0 || (publish.failed ?? 0) > 0)) {
     const stamp = publish.updatedAt || latest?.finishedAt || latest?.startedAt;
@@ -38,7 +39,8 @@ export function formatSyncBadge(
   }
   const priceStamp = latest?.finishedAt || latest?.startedAt || "";
   const publishStamp = publish?.updatedAt || "";
-  const stamp = [priceStamp, publishStamp].filter(Boolean).sort().at(-1) || "";
+  const salesStamp = salesSyncedAt || "";
+  const stamp = [priceStamp, publishStamp, salesStamp].filter(Boolean).sort().at(-1) || "";
   if (!latest && !publishStamp) return { label: "Sync: Not run", live: false, detail: "" };
   if (!stamp) return { label: "Sync: Not run", live: false, detail: "" };
   const when = stamp
@@ -50,8 +52,9 @@ export function formatSyncBadge(
         minute: "2-digit",
       }).format(new Date(stamp))
     : "";
-  const publishIsNewer = Boolean(publishStamp && (!priceStamp || publishStamp > priceStamp));
-  const status = publishIsNewer
+  const otherStamp = [publishStamp, salesStamp].filter(Boolean).sort().at(-1) || "";
+  const otherIsNewer = Boolean(otherStamp && (!priceStamp || otherStamp > priceStamp));
+  const status = otherIsNewer
     ? "Live"
     : latest?.status === "ok"
       ? "Live"

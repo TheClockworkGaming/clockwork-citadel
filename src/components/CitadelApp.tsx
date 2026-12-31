@@ -157,9 +157,10 @@ export function CitadelApp() {
               updatedAt?: string | null;
               failures?: Array<{ title?: string; error?: string; buyId?: string }>;
             } | null;
+            salesSync?: { lastSyncedAt?: string | null } | null;
           };
           if (!response.ok) throw new Error("sync");
-          const badge = formatSyncBadge(json.latest ?? null, new Date(), json.publish ?? null);
+          const badge = formatSyncBadge(json.latest ?? null, new Date(), json.publish ?? null, json.salesSync?.lastSyncedAt ?? null);
           setSyncLabel(badge.label);
           setSyncDetail(badge.detail);
           setSyncLive(badge.live);

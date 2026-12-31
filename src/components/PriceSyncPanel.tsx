@@ -75,7 +75,7 @@ export function PriceSyncPanel() {
   const [open, setOpen] = useState(false);
 
   async function refresh() {
-    const response = await fetch("/api/shopify/reprice");
+    const response = await fetch("/api/shopify/reprice", { signal: AbortSignal.timeout(20000) });
     const json = (await response.json()) as PriceSyncStatus & { error?: string };
     if (!response.ok) throw new Error(json.error ?? "Could not load price sync status.");
     setStatus(json);
@@ -122,7 +122,11 @@ export function PriceSyncPanel() {
   const auto = status?.autoSync;
 
   if (!status) {
-    return <section className="panel price-sync-panel"><p className="muted">Loading price sync…</p></section>;
+    return (
+      <section className="panel price-sync-panel">
+        <p className="muted">{error || "Loading price sync…"}</p>
+      </section>
+    );
   }
 
   return (

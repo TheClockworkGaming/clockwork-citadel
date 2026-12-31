@@ -3,13 +3,14 @@ import { describe, expect, it } from "vitest";
 import { BUILD_BADGE, BUILD_TITLE, BUILD_VERSION } from "../src/lib/build";
 import { handoffCsv, isStaleSingle } from "../src/lib/handoff";
 import { inventorySetInput, nextAvailableQuantity, shouldSkipShopifyPush } from "../src/lib/shopify-inventory";
+import { sellThroughPercent } from "../src/lib/dashboard";
 import { formatSyncBadge } from "../src/lib/sync-badge";
 
 describe("clockwork core", () => {
   it("exposes the v1.2 build badge", () => {
-    expect(BUILD_VERSION).toBe("v1.7.3");
-    expect(BUILD_TITLE).toBe("Order Field Errors");
-    expect(BUILD_BADGE).toBe("v1.7.3 · Order Field Errors");
+    expect(BUILD_VERSION).toBe("v1.7.4");
+    expect(BUILD_TITLE).toBe("Dashboard Filters");
+    expect(BUILD_BADGE).toBe("v1.7.4 · Dashboard Filters");
   });
 
   it("isolates quote, DYMO, and pull-list prints through a body portal", () => {
@@ -95,5 +96,18 @@ describe("clockwork core", () => {
       { pending: 0, failed: 0, posted: 2, updatedAt: "2026-12-29T15:25:00.000Z" },
     );
     expect(published.label).toContain("10:25");
+    const sales = formatSyncBadge(
+      { status: "ok", finishedAt: "2026-12-31T18:34:00.000Z" },
+      new Date(),
+      null,
+      "2026-12-31T21:08:00.000Z",
+    );
+    expect(sales.label).toContain("4:08");
+  });
+
+  it("caps sell-through at 100 percent", () => {
+    expect(sellThroughPercent(18, 14)).toBe(100);
+    expect(sellThroughPercent(0, 1)).toBe(0);
+    expect(sellThroughPercent(18, 82)).toBe(22);
   });
 });

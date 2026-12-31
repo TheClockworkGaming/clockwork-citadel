@@ -1,6 +1,6 @@
 import { catchUpDailyPriceSync } from "@/lib/price-sync-scheduler";
 import { priceSyncStatus, refreshOpenStockMarkets, runPriceSync } from "@/lib/reprice";
-import { readScanSyncReport, syncScanBarcodesToShopify } from "@/lib/shopify-scan-sync";
+import { readScanSyncReport } from "@/lib/shopify-scan-sync";
 import { rateLimit, requireStaff } from "@/lib/staff-auth";
 
 export const runtime = "nodejs";
@@ -11,19 +11,16 @@ export async function GET(request: Request) {
   if (identity instanceof Response) return identity;
   catchUpDailyPriceSync();
   const status = await priceSyncStatus();
-  const { syncShopifySales } = await import("@/lib/shopify-sales");
-  const salesSync = await Promise.race([
-    syncShopifySales(),
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), 15000)),
-  ]).catch(() => null);
-  const salesReport = salesSync ?? (await import("@/lib/shopify-sales").then((mod) => mod.readSalesSyncReport()).catch(() => null));
-  const previous = await readScanSyncReport();
-  const { listStock } = await import("@/lib/stock-store");
-  const stock = await listStock();
-  const stockIds = stock.filter((item) => item.status === "in_stock").map((item) => `${item.id}:${item.scanCode}`).sort().join("|");
-  const reportIds = (previous?.items ?? []).map((item) => `${item.id}:${item.scanCode}`).sort().join("|");
-  const needsSync = !previous || previous.items.some((item) => !item.shopifyUpdated) || stockIds !== reportIds;
-  const scanSync = needsSync ? await syncScanBarcodesToShopify().catch(() => previous) : previous;
+  const { readSalesSyncReport, syncShopifySales } = await import("@/lib/shopify-sales");
+  await Promise.race([
+    syncShopifySales().catch((error: unknown) => {
+      console.error("sales-sync: status refresh failed", error instanceof Error ? error.message : error);
+      return null;
+    }),
+    new Promise((resolve) => setTimeout(resolve, 8000)),
+  ]);
+  const salesReport = await readSalesSyncReport().catch(() => null);
+  const scanSync = await readScanSyncReport().catch(() => null);
   return Response.json({ ...status, scanSync, salesSync: salesReport }, { headers: { "cache-control": "private, no-store" } });
 }
 
